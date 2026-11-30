@@ -72,8 +72,10 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 */
 $active_group = 'default';
 $query_builder = TRUE;
-$http_host = isset($_SERVER['HTTP_HOST']) ? $_SERVER['HTTP_HOST'] : '';
+
+$http_host = isset($_SERVER['HTTP_HOST']) ? strtolower($_SERVER['HTTP_HOST']) : '';
 $doc_root  = isset($_SERVER['DOCUMENT_ROOT']) ? strtolower($_SERVER['DOCUMENT_ROOT']) : '';
+
 $is_localhost = (
     strpos($http_host, 'localhost') !== FALSE ||
     strpos($http_host, '127.0.0.1') !== FALSE ||
@@ -84,15 +86,29 @@ $is_localhost = (
     strpos($doc_root, 'wamp') !== FALSE
 );
 
+$is_staging = (strpos($http_host, 'mentariku.org') !== FALSE);
+
+if ($is_localhost) {
+    $db_user = 'root';
+    $db_pass = '';
+    $db_name = 'db_absensi';
+} elseif ($is_staging) {
+    $db_user = 'u983578927_Mis_dev';
+    $db_pass = 'Mis_dev123';
+    $db_name = 'u983578927_absensi_dev';
+} else {
+    // Production (sdmis.sch.id)
+    $db_user = 'u983578927_absensi';
+    $db_pass = 'Dbabsensiapp@2020@@';
+    $db_name = 'u983578927_absensi';
+}
+
 $db['default'] = array(
 	'dsn'	=> '',
 	'hostname' => 'localhost',
-	#'username' => 'u983578927_absensi',
-	#'password' => 'Dbabsensiapp@2020@@',
-	#'database' => 'u983578927_absensi',
-	'username' => $is_localhost ? 'root' : 'u983578927_absensi',
-	'password' => $is_localhost ? '' : 'Dbabsensiapp@2020@@',
-	'database' => $is_localhost ? 'db_absensi' : 'u983578927_absensi',
+	'username' => $db_user,
+	'password' => $db_pass,
+	'database' => $db_name,
 	'dbdriver' => 'mysqli',
 	'dbprefix' => '',
 	'pconnect' => FALSE,
