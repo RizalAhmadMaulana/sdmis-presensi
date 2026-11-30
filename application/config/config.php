@@ -149,10 +149,10 @@ $config['subclass_prefix'] = 'MY_';
 | Note: This will NOT disable or override the CodeIgniter-specific
 |	autoloading (application/config/autoload.php)
 */
-if (phpversion()>='7.2.5') {
-	$config['composer_autoload'] = FCPATH . 'vendor/autoload.php'; // FALSE
-}else{
-	$config['composer_autoload'] = FALSE;
+if (phpversion() >= '7.2.5' && file_exists(FCPATH . 'vendor/autoload.php')) {
+    $config['composer_autoload'] = FCPATH . 'vendor/autoload.php';
+} else {
+    $config['composer_autoload'] = FALSE;
 }
 
 /*
