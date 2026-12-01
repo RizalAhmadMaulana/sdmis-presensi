@@ -1607,6 +1607,38 @@ Pada skema sebelumnya, seluruh cabang ekstra dicampur dalam 1 checklist nama sis
 3. **[Laporan.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/gaji/Laporan.php)**:
    - Mengganti pemanggilan `Dompdf` pada endpoint `slip`, `slip_batch`, dan `rekap` agar memuat library `simple_pdf` & `payroll_pdf` untuk langsung menghasilkan unduhan file PDF.
 
+---
+
+## 🔔 Perbaikan Permanen Notifikasi Auto-Dismiss Karyawan/Biometrik, Bug Flashdata PHP 8+, & Audit Menyeluruh Sistem
+**Tanggal:** 1 Desember 2026  
+**Status:** Selesai Diimplementasikan & Diaudit Secara Menyeluruh (Kode Program)  
+
+### A. Akar Masalah (*Root Cause*) Notifikasi Terus Muncul di Menu Karyawan & Pindah Menu:
+1. **Bug Kompatibilitas CodeIgniter 3 `Session.php` pada PHP 8+ ([Session.php](file:///c:/xampp/htdocs/mis_dev/sdmis/system/libraries/Session/Session.php#L418-L423))**:
+   - Pada metode `_ci_init_vars()`, CI3 lama memeriksa kedaluwarsa flashdata dengan kondisi `elseif ($value < $current_time)` di mana `$value` bernilai string `'old'` dan `$current_time` bernilai integer UNIX timestamp (`time()`).
+   - Pada PHP 8.0+ / PHP 8.4.5, perbandingan string non-numerik terhadap integer (`'old' < 1796...`) membandingkan secara leksikografis (`'o' > '1'`), sehingga hasilnya **selalu `FALSE`**. Akibatnya, flashdata `message` dari `face_approve()`, `face_reset()`, maupun aksi CRUD lainnya **tidak pernah terhapus otomatis** dan terus muncul meskipun berpindah ke menu `karyawan/timework/` maupun `sliders/`.
+2. **Tampilan Notifikasi Statis pada Menu Data Karyawan & Waktu Kerja**:
+   - [karyawan/data/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/karyawan/data/index.php) dan [karyawan/timework/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/karyawan/timework/index.php) masih mencetak `$this->session->flashdata('message')` secara langsung sebagai banner statis yang tidak otomatis hilang, berbeda dengan komponen Floating Pill Toast pada modul Penggajian.
+
+### B. Rincian Perbaikan & Peningkatan Kode Program:
+1. **Perbaikan Core Session Flashdata PHP 8+ ([Session.php](file:///c:/xampp/htdocs/mis_dev/sdmis/system/libraries/Session/Session.php#L418-L423))**:
+   - Mengubah pengecekan menjadi `elseif ($value === 'old' OR (is_int($value) && $value < $current_time))` sehingga seluruh flashdata di seluruh modul aplikasi SDMIS pasti dibersihkan setelah 1 kali tampil, sembari menjaga perilaku *tempdata* bertipe integer.
+2. **Komponen Shared Floating Toast Auto-Dismiss ([toast_notif.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/templates/toast_notif.php))**:
+   - Mengekstrak komponen Floating Pill Toast ala menu Penggajian menjadi template bersama di `application/views/templates/toast_notif.php` (muncul di atas tengah layar, responsif mobile, terdapat tombol tutup `×`, dan **otomatis menghilang halus setelah 3,2 detik**).
+   - Langsung menjalankan `unset_userdata(['gaji_toast', 'message'])` dan `unmark_flash(['gaji_toast', 'message'])` saat pertama kali dirender agar tidak pernah terbawa ke reload atau menu lain.
+   - Menghubungkan komponen ini ke [gaji/toast_and_modal.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/toast_and_modal.php) (menghilangkan duplikasi kode), [karyawan/data/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/karyawan/data/index.php), dan [karyawan/timework/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/karyawan/timework/index.php).
+   - Menambahkan auto-fade 4 detik pada banner `.alert.p-cg` di [fscript-html-end.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/templates/fscript-html-end.php) untuk halaman legacy lain (`sliders`, `attendance`, `req_permission`, form `add`/`edit`).
+3. **Temuan Audit Face Recognition & Hak Akses Sub-Menu**:
+   - **Perbaikan Rumus Akurasi Wajah ([attendance/action.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/attendance/action.php#L26))**: Memperbaiki kalkulasi persentase akurasi yang sebelumnya terbalik (`1 - face_similarity_score`, sehingga skor `0.88` justru tercetak `12%`) menjadi `round($sim_val * 100)` (`88%`) sesuai nilai `similarity` yang dikirim `face-biometric.js` via `Post_model::attendance()`.
+   - **Relokasi Modal DOM (`document.body`) & Responsiveness Modal Karyawan ([karyawan/data/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/karyawan/data/index.php))**: Memindahkan elemen `#faceModal*` dan `#delRow*` dari dalam `<td>` DataTables ke `document.body` saat `DOMContentLoaded` (serta deduplikasi jika ada duplikat clone `fixedColumns`) + membuat tombol footer modal `flex-wrap`.
+   - **Hak Akses Sub-Route Non-Superadmin ([i_helper.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/helpers/i_helper.php#L10-L47))**: Memperbarui `cek_menu_access()` memakai query terparameter dan *fallback* pengecekan menu induk 2-segmen (`gaji/periode/`, `gaji/ekstra/`, `gaji/laporan/`, `karyawan/data/`) apabila sub-aksi 3-segmen (`detail`, `cabang`, `slip`, `face_approve`, dll.) belum terdaftar terpisah di `m_menu`, sehingga role selain Superadmin (seperti Keuangan/Bendahara) tidak ditolak ke Dashboard.
+   - **Penyempurnaan Modal Stacking & Header Responsif Modul Penggajian**: Memindahkan `#modalTambahHariKhusus` ([gaji/setting/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/setting/index.php)), `#modalEditGaji` ([gaji/karyawan/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/karyawan/index.php)), `#modalBuatPeriode` ([gaji/periode/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/periode/index.php)), dan `#modalPenyesuaian` ([gaji/periode/detail.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/periode/detail.php)) ke `document.body`, serta menambahkan `flex-wrap` pada header/action bar yang belum membungkus rapi di layar mobile ([gaji/rekonsiliasi/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/rekonsiliasi/index.php), [gaji/ekstra/cabang.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/ekstra/cabang.php)).
+
+### C. Catatan Status Pengujian:
+- Audit kode statis & pemeriksaan alur responsif selesai dilakukan pada seluruh modul Face Recognition dan 7 submenu Penggajian.
+- Uji interaktif Chrome DevTools (`browser` subagent) belum dapat tersambung ke sesi Chrome pengguna karena fitur remote debugging (`chrome://inspect/#remote-debugging` / `DevToolsActivePort`) belum aktif pada browser Chrome lokal saat sesi ini dijalankan.
+
+
 
 
 

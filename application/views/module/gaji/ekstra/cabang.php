@@ -92,7 +92,7 @@
     <!-- KOLOM KANAN: DAFTAR CABANG AKTIF -->
     <div class="col-lg-7 col-12">
       <div class="card border shadow-sm">
-        <div class="card-header bg-light py-3 px-4 border-bottom d-flex justify-content-between align-items-center">
+        <div class="card-header bg-light py-3 px-4 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
           <div>
             <h5 class="fw-bold mb-0 text-dark d-flex align-items-center">
               <i class="ti ti-list-check me-2 text-primary fs-4"></i> Daftar Cabang Ekstrakurikuler

@@ -288,7 +288,7 @@
 
     <!-- 4. MATRIX REKAPITULASI SELURUH KOMPONEN PAYROLL -->
     <div class="card shadow-sm mb-4">
-      <div class="card-header border-bottom py-3 d-flex justify-content-between align-items-center">
+      <div class="card-header border-bottom py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
         <h5 class="card-title mb-0 d-flex align-items-center">
           <i class="ti ti-chart-bar me-2 text-primary"></i> Rekapitulasi Rincian Seluruh Komponen Gaji (Akumulasi Yayasan)
         </h5>
@@ -339,7 +339,7 @@
           </h5>
           <small class="text-muted">Memastikan setiap hak penerimaan guru telah klop dan siap disinkronkan ke bank.</small>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
           <a href="<?=base_url('gaji/laporan/slip_batch/'.$recon['periode']['periode_id']);?>" class="btn btn-sm btn-outline-primary">
             <i class="ti ti-download me-1"></i> Unduh Semua Slip
           </a>

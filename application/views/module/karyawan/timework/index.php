@@ -6,7 +6,7 @@
       <h5 class="card-title mb-0"><?=$namalabel;?></h5>
     </div>
     <div class="card-datatable table-responsive">
-      <?=$this->session->flashdata('message');?>
+      <?php $this->load->view('templates/toast_notif'); ?>
       <table class="table border-top" id="dataTable">
         <thead>
           <tr>

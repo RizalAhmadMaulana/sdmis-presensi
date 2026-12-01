@@ -2,7 +2,7 @@
 <div class="container-xxl flex-grow-1 container-p-y">
 
   <!-- Header & Breadcrumbs -->
-  <div class="d-flex justify-content-between align-items-center mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
     <div>
       <h4 class="fw-bold py-1 mb-1">
         <span class="text-muted fw-light">Penggajian /</span> Periode & Hitung Gaji
@@ -190,6 +190,10 @@
 document.addEventListener('DOMContentLoaded', function() {
   if (typeof $.fn !== 'undefined' && typeof $.fn.dataTable !== 'undefined') {
     $.fn.dataTable.ext.errMode = 'none';
+  }
+  var modalBuat = document.getElementById('modalBuatPeriode');
+  if (modalBuat && modalBuat.parentNode !== document.body) {
+    document.body.appendChild(modalBuat);
   }
 });
 </script>

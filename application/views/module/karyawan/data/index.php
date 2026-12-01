@@ -9,7 +9,7 @@
       </div>
     </div>
     <div class="card-datatable table-responsive">
-      <?=$this->session->flashdata('message');?>
+      <?php $this->load->view('templates/toast_notif'); ?>
       <table class="table border-top" id="dataTable">
         <thead>
           <tr>
@@ -103,11 +103,11 @@
                         </div>
                       <?php } ?>
                     </div>
-                    <div class="modal-footer border-top pt-2 justify-content-between">
+                    <div class="modal-footer border-top pt-2 d-flex flex-wrap gap-2 justify-content-between">
                       <button type="button" class="btn btn-label-secondary" data-bs-dismiss="modal">Tutup</button>
-                      <div>
+                      <div class="d-flex flex-wrap gap-2">
                         <?php if (isset($row['face_id']) && !empty($row['face_id']) && isset($row['face_verified']) && $row['face_verified'] == 'n') { ?>
-                          <a href="<?=base_url('karyawan/data/face_reset/'.$row['pegawai_id']);?>" class="btn btn-label-danger me-2" onclick="return confirm('Apakah Anda yakin ingin menolak & mereset pendaftaran wajah guru ini?');">
+                          <a href="<?=base_url('karyawan/data/face_reset/'.$row['pegawai_id']);?>" class="btn btn-label-danger" onclick="return confirm('Apakah Anda yakin ingin menolak & mereset pendaftaran wajah guru ini?');">
                             <i class="ti ti-x me-1"></i> Tolak & Reset
                           </a>
                           <a href="<?=base_url('karyawan/data/face_approve/'.$row['pegawai_id']);?>" class="btn btn-success">
@@ -156,3 +156,20 @@
   </div>
 </div>
 <!-- / Content -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  document.querySelectorAll('#dataTable .modal').forEach(function(modalEl) {
+    if (modalEl.id && document.body) {
+      var existing = document.body.querySelectorAll('#' + modalEl.id);
+      if (existing.length > 1) {
+        for (var i = 1; i < existing.length; i++) {
+          existing[i].parentNode.removeChild(existing[i]);
+        }
+      }
+      if (modalEl.parentNode !== document.body) {
+        document.body.appendChild(modalEl);
+      }
+    }
+  });
+});
+</script>

@@ -23,7 +23,7 @@
       <?php if (isset($datas['face_status']) && !empty($datas['face_status'])) { ?>
       <div class="mt-3 text-center">
         <?php if ($datas['face_status'] == 'verified' || $datas['face_status'] == 'matched') { ?>
-          <span class="badge bg-label-success fs-6"><i class="ti ti-scan me-1"></i> Wajah Terverifikasi Cocok<?php if (!empty($datas['face_similarity_score'])) { echo ' (Akurasi: '.round((1 - floatval($datas['face_similarity_score'])) * 100).'%)'; } ?></span>
+          <span class="badge bg-label-success fs-6"><i class="ti ti-scan me-1"></i> Wajah Terverifikasi Cocok<?php if (!empty($datas['face_similarity_score'])) { $sim_val = floatval($datas['face_similarity_score']); $sim_pct = ($sim_val <= 1.0) ? round($sim_val * 100) : round($sim_val); echo ' (Akurasi: '.$sim_pct.'%)'; } ?></span>
         <?php } else if ($datas['face_status'] == 'mismatch' || $datas['face_status'] == 'unverified') { ?>
           <span class="badge bg-label-danger fs-6"><i class="ti ti-alert-triangle me-1"></i> Wajah Tidak Cocok</span>
         <?php } else { ?>

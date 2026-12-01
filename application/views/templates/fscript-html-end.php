@@ -146,6 +146,13 @@
             $('.dataTables_filter .form-control').removeClass('form-control-sm');
             $('.dataTables_length .form-select').removeClass('form-select-sm');
           }, 200);
+
+          // Auto-dismiss alert banner (.alert.p-cg) setelah tampil 4 detik agar tidak terus menempel
+          setTimeout(function() {
+            $('.alert.p-cg').fadeTo(400, 0).slideUp(300, function() {
+              $(this).remove();
+            });
+          }, 4000);
           
 
           //text editor

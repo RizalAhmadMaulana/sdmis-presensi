@@ -2,7 +2,7 @@
 <div class="container-xxl flex-grow-1 container-p-y">
 
   <!-- Header & Breadcrumbs -->
-  <div class="d-flex justify-content-between align-items-center mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
     <div>
       <h4 class="fw-bold py-1 mb-1">
         <span class="text-muted fw-light">Penggajian /</span> Master Gaji & Rekening
@@ -92,7 +92,7 @@
 
   <!-- TABLE MASTER PROFIL GAJI -->
   <div class="card shadow-sm">
-    <div class="card-header border-bottom py-3 d-flex justify-content-between align-items-center">
+    <div class="card-header border-bottom py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
       <h5 class="card-title mb-0 d-flex align-items-center">
         <i class="ti ti-table me-2 text-primary"></i> Data Master Gaji & Rekening Perbankan Guru
       </h5>
@@ -392,6 +392,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
   const editButtons = document.querySelectorAll('.btn-edit-gaji');
   const modalElement = document.getElementById('modalEditGaji');
+  if (modalElement && modalElement.parentNode !== document.body) {
+    document.body.appendChild(modalElement);
+  }
   const bsModal = new bootstrap.Modal(modalElement);
 
   editButtons.forEach(btn => {

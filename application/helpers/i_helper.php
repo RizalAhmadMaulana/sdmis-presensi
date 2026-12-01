@@ -9,28 +9,38 @@ function is_logged_in() {
 
 function cek_menu_access() {
     $CI = get_instance();
-    if ($CI->session->userdata('role_id')!=1) {
-        if ($CI->uri->segment(1)!='') {
-            if ($CI->uri->segment(2)!='') {
-                if ($CI->uri->segment(3)!='') {
-                    if ($CI->uri->segment(4)!='') {
-                        $segment = $CI->uri->segment(1).'/'.$CI->uri->segment(2).'/'.$CI->uri->segment(3).'/';
-                    }else{
-                        $segment = $CI->uri->segment(1).'/'.$CI->uri->segment(2).'/'.$CI->uri->segment(3).'/';
-                    }
-                }else{
-                    $segment = $CI->uri->segment(1).'/'.$CI->uri->segment(2).'/';
-                }
-            }else{
-            $segment = $CI->uri->segment(1).'/';
+    $role_id = (int)$CI->session->userdata('role_id');
+    if ($role_id !== 1) {
+        $s1 = $CI->uri->segment(1);
+        $s2 = $CI->uri->segment(2);
+        $s3 = $CI->uri->segment(3);
+
+        if ($s1 != '') {
+            if ($s2 != '') {
+                $parent_segment = $s1 . '/' . $s2 . '/';
+                $segment = ($s3 != '') ? ($s1 . '/' . $s2 . '/' . $s3 . '/') : $parent_segment;
+            } else {
+                $parent_segment = $s1 . '/';
+                $segment = $parent_segment;
             }
-        }else{
+        } else {
+            $parent_segment = '';
             $segment = '';
         }
 
-        $query = $CI->db->query("SELECT * FROM m_role_access a JOIN m_menu b ON a.id_menu=b.menu_id JOIN m_role c ON a.id_role=c.role_id WHERE b.link_url='$segment' AND c.is_status='y' AND c.is_del='n' AND a.id_role=".$CI->session->userdata('role_id'))->num_rows();
+        $sql_base = "SELECT a.id_role FROM m_role_access a JOIN m_menu b ON a.id_menu=b.menu_id JOIN m_role c ON a.id_role=c.role_id WHERE b.link_url = ? AND c.is_status='y' AND c.is_del='n' AND a.id_role = ?";
+        $has_access = $CI->db->query($sql_base, [$segment, $role_id])->num_rows() > 0;
 
-        if ($query<1) {
+        // Jika sub-aksi (mis. gaji/periode/detail/ atau karyawan/data/face_approve/) tidak terdaftar sebagai menu terpisah,
+        // periksa hak akses pada URL menu induknya (mis. gaji/periode/ atau karyawan/data/).
+        if (!$has_access && $segment !== $parent_segment) {
+            $is_standalone_menu = $CI->db->query("SELECT menu_id FROM m_menu WHERE link_url = ? LIMIT 1", [$segment])->num_rows() > 0;
+            if (!$is_standalone_menu) {
+                $has_access = $CI->db->query($sql_base, [$parent_segment, $role_id])->num_rows() > 0;
+            }
+        }
+
+        if (!$has_access) {
             redirect('dashboard');
         }
     }

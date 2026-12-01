@@ -23,7 +23,7 @@
     </div>
 
     <!-- ACTION BUTTONS -->
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
       <!-- TOMBOL SAKTI HITUNG OTOMATIS -->
       <?php if ($periode['status_periode'] !== 'final') { ?>
         <a href="<?=base_url('gaji/periode/hitung_otomatis/'.$periode['periode_id']);?>"
@@ -402,6 +402,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
   const adjButtons = document.querySelectorAll('.btn-tambah-adj');
   const modalAdjEl = document.getElementById('modalPenyesuaian');
+  if (modalAdjEl && modalAdjEl.parentNode !== document.body) {
+    document.body.appendChild(modalAdjEl);
+  }
   const bsModalAdj = new bootstrap.Modal(modalAdjEl);
 
   adjButtons.forEach(btn => {
