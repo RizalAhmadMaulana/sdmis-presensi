@@ -14,6 +14,7 @@ class Rest_post extends CI_Controller {
         header("Access-Control-Allow-Credentials: true");
         header("Access-Control-Allow-Methods: PUT, GET, POST, DELETE, OPTIONS");
         header("Access-Control-Allow-Headers: Origin, Content-Type, Authorization, Accept, X-Requested-With, x-xsrf-token, X-CSRF-Token, token");
+        header("Access-Control-Max-Age: 86400");
         header("Content-Type: application/json; charset=utf-8");
 
         if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -95,22 +96,45 @@ class Rest_post extends CI_Controller {
         echo $data;
     }
 
+    private function _read_json_payload() {
+        $raw = @file_get_contents('php://input');
+        if (!empty($raw)) {
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+        if (!empty($_POST) && is_array($_POST)) {
+            return $_POST;
+        }
+        return array();
+    }
+
     function face_register() {
-        $postjson = json_decode(file_get_contents('php://input'), true);
-        $data = $this->post->face_register($postjson);
-        echo $data;
+        try {
+            $postjson = $this->_read_json_payload();
+            echo $this->post->face_register($postjson);
+        } catch (\Throwable $e) {
+            echo json_encode(array('status' => false, 'msg' => 'Terjadi kesalahan server saat menyimpan biometrik: ' . $e->getMessage()));
+        }
     }
 
     function face_get_descriptors() {
-        $postjson = json_decode(file_get_contents('php://input'), true);
-        $data = $this->post->face_get_descriptors($postjson);
-        echo $data;
+        try {
+            $postjson = $this->_read_json_payload();
+            echo $this->post->face_get_descriptors($postjson);
+        } catch (\Throwable $e) {
+            echo json_encode(array('status' => false, 'msg' => 'Terjadi kesalahan server saat mengambil data biometrik: ' . $e->getMessage()));
+        }
     }
 
     function face_status() {
-        $postjson = json_decode(file_get_contents('php://input'), true);
-        $data = $this->post->face_status($postjson);
-        echo $data;
+        try {
+            $postjson = $this->_read_json_payload();
+            echo $this->post->face_status($postjson);
+        } catch (\Throwable $e) {
+            echo json_encode(array('status' => false, 'msg' => 'Terjadi kesalahan server saat mengecek status biometrik: ' . $e->getMessage()));
+        }
     }
 
     //Masukan function selanjutnya disini

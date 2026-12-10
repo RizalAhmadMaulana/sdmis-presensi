@@ -862,50 +862,104 @@ class Post_model extends CI_Model {
         }
     }
 
+    private function ensure_face_schema() {
+        try {
+            $tbl = $this->db->query("SHOW TABLES LIKE 'm_pegawai_face'");
+            if ($tbl && $tbl->num_rows() == 0) {
+                $this->db->query("
+                    CREATE TABLE IF NOT EXISTS `m_pegawai_face` (
+                        `face_id` int(11) NOT NULL AUTO_INCREMENT,
+                        `pegawai_id` int(11) NOT NULL,
+                        `descriptor_front` longtext NOT NULL COMMENT 'Array 128 Float Vektor Wajah Hadap Depan',
+                        `descriptor_right` text DEFAULT NULL COMMENT 'Array 128 Float Vektor Wajah Serong Kanan',
+                        `descriptor_left` text DEFAULT NULL COMMENT 'Array 128 Float Vektor Wajah Serong Kiri',
+                        `descriptor_up` text DEFAULT NULL COMMENT 'Array 128 Float Vektor Wajah Hadap Atas',
+                        `descriptor_down` text DEFAULT NULL COMMENT 'Array 128 Float Vektor Wajah Hadap Bawah',
+                        `foto_sample` varchar(255) DEFAULT NULL COMMENT 'Path Foto Sampel Registrasi Wajah',
+                        `is_verified` char(1) NOT NULL DEFAULT 'n' COMMENT 'y = Terverifikasi, n = Pending Approval',
+                        `created_at` datetime DEFAULT current_timestamp(),
+                        `updated_at` datetime DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+                        PRIMARY KEY (`face_id`),
+                        KEY `idx_pegawai_face` (`pegawai_id`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                ");
+            }
+
+            $col_emp = $this->db->query("SHOW COLUMNS FROM `m_pegawai` LIKE 'is_face_registered'");
+            if ($col_emp && $col_emp->num_rows() == 0) {
+                $this->db->query("ALTER TABLE `m_pegawai` ADD COLUMN `is_face_registered` char(1) NOT NULL DEFAULT 'n' AFTER `foto_pegawai`");
+            }
+
+            $col_sim = $this->db->query("SHOW COLUMNS FROM `tx_absensi` LIKE 'face_similarity_score'");
+            if ($col_sim && $col_sim->num_rows() == 0) {
+                $this->db->query("ALTER TABLE `tx_absensi` ADD COLUMN `face_similarity_score` varchar(10) DEFAULT NULL AFTER `foto_absen_keluar`");
+            }
+
+            $col_st = $this->db->query("SHOW COLUMNS FROM `tx_absensi` LIKE 'face_status'");
+            if ($col_st && $col_st->num_rows() == 0) {
+                $this->db->query("ALTER TABLE `tx_absensi` ADD COLUMN `face_status` varchar(20) DEFAULT NULL AFTER `face_similarity_score`");
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'ensure_face_schema warning: ' . $e->getMessage());
+        }
+    }
+
     public function face_register($postjson) {
-        if (!isset($postjson)) exit();
+        if (!is_array($postjson)) {
+            return json_encode(array('status' => false, 'msg' => 'Payload data biometrik tidak valid atau kosong.'));
+        }
+
+        $this->ensure_face_schema();
 
         if (empty($postjson['id']) || empty($postjson['descriptor_front'])) {
             return json_encode(array('status' => false, 'msg' => 'Data biometrik tidak lengkap. Pastikan scan wajah menghadap depan telah selesai.'));
         }
 
-        $datakar = authKaryawan($postjson['id']);
+        $pegawai_id = intval($postjson['id']);
+        $datakar = authKaryawan($pegawai_id);
         if (!$datakar) {
-            return json_encode(array('status' => false, 'msg' => 'ID Pegawai tidak ditemukan. Silakan login kembali.'));
+            return json_encode(array('status' => false, 'msg' => 'ID Pegawai tidak ditemukan atau akun non-aktif. Silakan login kembali.'));
+        }
+
+        // Format dan validasi deskriptor depan (harus array numeric 128-dim)
+        $raw_front = is_string($postjson['descriptor_front']) ? json_decode($postjson['descriptor_front'], true) : $postjson['descriptor_front'];
+        if (!is_array($raw_front) || count($raw_front) < 32) {
+            return json_encode(array('status' => false, 'msg' => 'Format vektor biometrik wajah tidak valid. Silakan ulangi scan wajah.'));
         }
 
         // Simpan foto sampel wajah jika dikirimkan (Base64 JPEG/PNG)
         $foto_sample = '';
-        $sample_input = !empty($postjson['image_sample']) ? $postjson['image_sample'] : (!empty($postjson['foto_sample']) ? $postjson['foto_sample'] : '');
-        if (!empty($sample_input)) {
-            $imgstring = $sample_input;
-            $imgstring = preg_replace('#^data:image/\w+;base64,#i', '', $imgstring);
+        $sample_input = !empty($postjson['foto_sample']) ? $postjson['foto_sample'] : (!empty($postjson['image_sample']) ? $postjson['image_sample'] : '');
+        if (!empty($sample_input) && is_string($sample_input)) {
+            $imgstring = preg_replace('#^data:image/\w+;base64,#i', '', $sample_input);
             $imgstring = str_replace(' ', '+', $imgstring);
-            $data_img = base64_decode($imgstring);
+            $data_img = base64_decode($imgstring, true);
 
-            $dir = "assets/uploaded/faces/";
-            if (!is_dir(FCPATH . $dir)) {
-                @mkdir(FCPATH . $dir, 0777, true);
-                @file_put_contents(FCPATH . $dir . 'index.html', '<!DOCTYPE html><html><head><title>403 Forbidden</title></head><body><p>Directory access is forbidden.</p></body></html>');
-            }
+            if ($data_img !== false && strlen($data_img) > 100) {
+                $dir = "assets/uploaded/faces/";
+                if (!is_dir(FCPATH . $dir)) {
+                    @mkdir(FCPATH . $dir, 0777, true);
+                    @file_put_contents(FCPATH . $dir . 'index.html', '<!DOCTYPE html><html><head><title>403 Forbidden</title></head><body><p>Directory access is forbidden.</p></body></html>');
+                }
 
-            $filename = "face_" . $postjson['id'] . "_" . date('YmdHis') . ".jpg";
-            $filepath = $dir . $filename;
-            if (@file_put_contents(FCPATH . $filepath, $data_img)) {
-                $foto_sample = $filepath;
+                $filename = "face_" . $pegawai_id . "_" . date('YmdHis') . ".jpg";
+                $filepath = $dir . $filename;
+                if (@file_put_contents(FCPATH . $filepath, $data_img) !== false) {
+                    $foto_sample = $filepath;
+                }
             }
         }
 
         // Format deskriptor (string JSON)
         $desc_front = is_array($postjson['descriptor_front']) ? json_encode($postjson['descriptor_front']) : $postjson['descriptor_front'];
-        $desc_right = !empty($postjson['descriptor_right']) ? (is_array($postjson['descriptor_right']) ? json_encode($postjson['descriptor_right']) : $postjson['descriptor_right']) : null;
-        $desc_left  = !empty($postjson['descriptor_left'])  ? (is_array($postjson['descriptor_left'])  ? json_encode($postjson['descriptor_left'])  : $postjson['descriptor_left'])  : null;
-        $desc_up    = !empty($postjson['descriptor_up'])    ? (is_array($postjson['descriptor_up'])    ? json_encode($postjson['descriptor_up'])    : $postjson['descriptor_up'])    : null;
-        $desc_down  = !empty($postjson['descriptor_down'])  ? (is_array($postjson['descriptor_down'])  ? json_encode($postjson['descriptor_down'])  : $postjson['descriptor_down'])  : null;
+        $desc_right = !empty($postjson['descriptor_right']) ? (is_array($postjson['descriptor_right']) ? json_encode($postjson['descriptor_right']) : $postjson['descriptor_right']) : $desc_front;
+        $desc_left  = !empty($postjson['descriptor_left'])  ? (is_array($postjson['descriptor_left'])  ? json_encode($postjson['descriptor_left'])  : $postjson['descriptor_left'])  : $desc_front;
+        $desc_up    = !empty($postjson['descriptor_up'])    ? (is_array($postjson['descriptor_up'])    ? json_encode($postjson['descriptor_up'])    : $postjson['descriptor_up'])    : $desc_front;
+        $desc_down  = !empty($postjson['descriptor_down'])  ? (is_array($postjson['descriptor_down'])  ? json_encode($postjson['descriptor_down'])  : $postjson['descriptor_down'])  : $desc_front;
 
         // Cek apakah data wajah sudah pernah didaftarkan
-        $q_face = $this->db->get_where('m_pegawai_face', ['pegawai_id' => $postjson['id']]);
-        if ($q_face->num_rows() > 0) {
+        $q_face = $this->db->get_where('m_pegawai_face', ['pegawai_id' => $pegawai_id]);
+        if ($q_face && $q_face->num_rows() > 0) {
             $existing = $q_face->row_array();
             $update_data = [
                 'descriptor_front' => $desc_front,
@@ -918,15 +972,15 @@ class Post_model extends CI_Model {
             ];
             if (!empty($foto_sample)) {
                 $update_data['foto_sample'] = $foto_sample;
-                if (!empty($existing['foto_sample']) && file_exists(FCPATH . $existing['foto_sample'])) {
+                if (!empty($existing['foto_sample']) && $existing['foto_sample'] !== $foto_sample && file_exists(FCPATH . $existing['foto_sample'])) {
                     @unlink(FCPATH . $existing['foto_sample']);
                 }
             }
-            $this->db->where('pegawai_id', $postjson['id']);
-            $this->db->update('m_pegawai_face', $update_data);
+            $this->db->where('pegawai_id', $pegawai_id);
+            $ok = $this->db->update('m_pegawai_face', $update_data);
         } else {
             $insert_data = [
-                'pegawai_id'       => $postjson['id'],
+                'pegawai_id'       => $pegawai_id,
                 'descriptor_front' => $desc_front,
                 'descriptor_right' => $desc_right,
                 'descriptor_left'  => $desc_left,
@@ -936,28 +990,44 @@ class Post_model extends CI_Model {
                 'is_verified'      => 'n',
                 'created_at'       => date('Y-m-d H:i:s')
             ];
-            $this->db->insert('m_pegawai_face', $insert_data);
+            $ok = $this->db->insert('m_pegawai_face', $insert_data);
+        }
+
+        if (!$ok) {
+            $dberr = $this->db->error();
+            return json_encode([
+                'status' => false,
+                'msg' => 'Gagal menyimpan data wajah ke database: ' . (!empty($dberr['message']) ? $dberr['message'] : 'Query gagal.')
+            ]);
         }
 
         // Tandai di m_pegawai
-        $this->db->where('pegawai_id', $postjson['id']);
+        $this->db->where('pegawai_id', $pegawai_id);
         $this->db->update('m_pegawai', ['is_face_registered' => 'y']);
 
         return json_encode([
             'status' => true,
+            'is_registered' => true,
+            'is_verified' => false,
+            'foto_sample' => !empty($foto_sample) ? base_url() . $foto_sample : '',
             'msg' => 'Perekaman wajah biometrik berhasil disimpan! Menunggu verifikasi dan persetujuan dari Admin/HRD sekolah.'
         ]);
     }
 
     public function face_get_descriptors($postjson) {
-        if (!isset($postjson)) exit();
+        if (!is_array($postjson)) {
+            return json_encode(['status' => false, 'msg' => 'Request tidak valid.']);
+        }
+
+        $this->ensure_face_schema();
 
         if (empty($postjson['id'])) {
             return json_encode(['status' => false, 'msg' => 'ID Pegawai tidak boleh kosong.']);
         }
 
-        $q_face = $this->db->get_where('m_pegawai_face', ['pegawai_id' => $postjson['id']]);
-        if ($q_face->num_rows() == 0) {
+        $pegawai_id = intval($postjson['id']);
+        $q_face = $this->db->get_where('m_pegawai_face', ['pegawai_id' => $pegawai_id]);
+        if (!$q_face || $q_face->num_rows() == 0) {
             return json_encode([
                 'status' => false,
                 'is_registered' => false,
@@ -993,14 +1063,19 @@ class Post_model extends CI_Model {
     }
 
     public function face_status($postjson) {
-        if (!isset($postjson)) exit();
+        if (!is_array($postjson)) {
+            return json_encode(['status' => false, 'msg' => 'Request tidak valid.']);
+        }
+
+        $this->ensure_face_schema();
 
         if (empty($postjson['id'])) {
             return json_encode(['status' => false, 'msg' => 'ID Pegawai tidak boleh kosong.']);
         }
 
-        $q_face = $this->db->get_where('m_pegawai_face', ['pegawai_id' => $postjson['id']]);
-        if ($q_face->num_rows() == 0) {
+        $pegawai_id = intval($postjson['id']);
+        $q_face = $this->db->get_where('m_pegawai_face', ['pegawai_id' => $pegawai_id]);
+        if (!$q_face || $q_face->num_rows() == 0) {
             return json_encode([
                 'status' => true,
                 'is_registered' => false,

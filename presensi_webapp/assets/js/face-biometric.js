@@ -6,17 +6,33 @@
 (function(window) {
   'use strict';
 
-  // 1. Dynamic API Base URL (Localhost, LAN IP, & Hostinger Production)
+  // 1. Dynamic API Base URL (Localhost, LAN IP, Staging mentariku.org, & Production sdmis.sch.id)
   function getDynamicApiBase() {
-    const host = window.location.hostname;
-    const isLocal = host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.') || host.startsWith('10.') || host.startsWith('172.');
+    const host = window.location.hostname || '';
+    const path = window.location.pathname || '/';
+    const pwIdx = path.indexOf('/presensi_webapp/');
+    const sdmisIdx = path.indexOf('/sdmis/');
+    const detectedPrefix = pwIdx !== -1
+      ? path.substring(0, pwIdx + 1)
+      : (sdmisIdx !== -1 ? path.substring(0, sdmisIdx + 7) : '/mis_dev/sdmis/');
+
+    const isLocal = host === 'localhost' || host === '127.0.0.1' ||
+      host.startsWith('192.168.') || host.startsWith('10.') || host.startsWith('172.');
     if (isLocal) {
-      const path = window.location.pathname;
-      const sdmisIdx = path.indexOf('/sdmis/');
-      const rootPrefix = sdmisIdx !== -1 ? path.substring(0, sdmisIdx + 7) : '/mis_dev/sdmis/';
-      return window.location.origin + rootPrefix + 'api/';
+      return window.location.origin + detectedPrefix + 'api/';
     }
-    return 'https://sdmis.sch.id/api/';
+
+    // Jika dibuka dari subdomain portal guru (misal: presensi.administrasi.mentariku.org atau presensi.sdmis.sch.id),
+    // arahkan API ke domain utama backend-nya (administrasi.mentariku.org / sdmis.sch.id).
+    if (/^presensi\./i.test(host)) {
+      return window.location.protocol + '//' + host.replace(/^presensi\./i, '') + '/api/';
+    }
+
+    // Fallback jika dibuka langsung via subfolder host utama (misal: https://administrasi.mentariku.org/presensi_webapp/)
+    const prodPrefix = pwIdx !== -1
+      ? path.substring(0, pwIdx + 1)
+      : (sdmisIdx !== -1 ? path.substring(0, sdmisIdx + 7) : '/');
+    return window.location.origin + prodPrefix + 'api/';
   }
   const API_BASE = getDynamicApiBase();
   const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
@@ -26,8 +42,13 @@
     isModelsLoaded: false,
     currentUser: null,
     biometricStatus: null, // { is_registered, is_verified, foto_sample }
+    isLoadingStatus: false,
+    statusError: null,
+    lastStatusFetchAt: 0,
     activeStream: null,
     currentStepIndex: 0,
+    isSubmitting: false,
+    baseline: { yawRatio: 0.5, pitchRatio: 0.72 },
     lastAttendanceVerification: null,
     capturedData: {
       front: null,
@@ -38,13 +59,29 @@
       foto_sample: null
     },
     steps: [
-      { id: 'front', label: 'Hadap Depan', title: 'Hadap Lurus ke Depan', desc: 'Posisikan wajah tepat di lingkaran dan tatap lurus kamera' },
-      { id: 'right', label: 'Tengok Kanan', title: 'Tengok Sedikit ke Kanan ➡️', desc: 'Putar kepala Anda perlahan sedikit ke arah kanan' },
-      { id: 'left', label: 'Tengok Kiri', title: 'Tengok Sedikit ke Kiri ⬅️', desc: 'Putar kepala Anda perlahan sedikit ke arah kiri' },
-      { id: 'up', label: 'Hadap Atas', title: 'Angkat Kepala / Dagu ⬆️', desc: 'Angkat dagu Anda sedikit ke atas' },
-      { id: 'down', label: 'Hadap Bawah', title: 'Tundukkan Kepala / Dagu ⬇️', desc: 'Tundukkan kepala Anda sedikit ke arah bawah' }
+      { id: 'front', label: 'Depan', hint: '🙂 Lurus ke Kamera', title: '1/5 • Hadap Lurus ke Depan', desc: 'Posisikan wajah di tengah oval dan tatap lurus kamera' },
+      { id: 'right', label: 'Kanan', hint: '➡️ Tengok Kanan', title: '2/5 • Tengok Sedikit ke Kanan', desc: 'Putar wajah perlahan ke kanan (atau tekan Ambil Manual)' },
+      { id: 'left', label: 'Kiri', hint: '⬅️ Tengok Kiri', title: '3/5 • Tengok Sedikit ke Kiri', desc: 'Putar wajah perlahan ke kiri (atau tekan Ambil Manual)' },
+      { id: 'up', label: 'Atas', hint: '⬆️ Angkat Dagu', title: '4/5 • Angkat Dagu Sedikit', desc: 'Arahkan dagu sedikit ke atas sambil tetap menghadap kamera' },
+      { id: 'down', label: 'Bawah', hint: '⬇️ Tunduk Bawah', title: '5/5 • Tundukkan Kepala Sedikit', desc: 'Tundukkan kepala sedikit ke bawah untuk melengkapi scan' }
     ]
   };
+
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 20000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const opts = controller ? { ...options, signal: controller.signal } : options;
+      return await fetch(url, opts);
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('Koneksi ke server timeout (terlalu lama). Periksa jaringan internet Anda.');
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   // 3. Audio Chime (Web Audio API Synthesizer)
   function playTone(freq = 880, duration = 0.15) {
@@ -217,18 +254,31 @@
   // 6. Check Face Status from Backend
   async function fetchFaceStatus(userId) {
     if (!userId) return null;
+    state.isLoadingStatus = true;
+    state.statusError = null;
+    state.lastStatusFetchAt = Date.now();
+    updateUIStatus(state.biometricStatus);
+
     try {
-      const res = await fetch(API_BASE + 'rest_post/face_status', {
+      const res = await fetchWithTimeout(API_BASE + 'rest_post/face_status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: userId })
-      });
+      }, 15000);
+      if (!res.ok) {
+        throw new Error('HTTP ' + res.status);
+      }
       const data = await res.json();
+      state.isLoadingStatus = false;
+      state.statusError = null;
       state.biometricStatus = data;
       updateUIStatus(data);
       return data;
     } catch (e) {
       console.warn('Error fetching face status:', e);
+      state.isLoadingStatus = false;
+      state.statusError = (e && e.message) ? e.message : 'Koneksi gagal';
+      updateUIStatus(state.biometricStatus);
       return null;
     }
   }
@@ -237,7 +287,7 @@
   function getOrInjectHomeCard() {
     let card = document.getElementById('face-id-home-card');
 
-    const home = document.querySelector('app-home');
+    const home = document.querySelector('app-home:not(.ion-page-hidden)') || document.querySelector('app-home');
     if (!home) {
       if (card) card.style.display = 'none';
       return null;
@@ -265,64 +315,13 @@
   }
 
   function updateUIStatus(statusData) {
-    const fab = document.getElementById('face-id-fab');
-    if (fab) {
-      // Manage floating button visibility: Only display on /menu/home or scanner
-      // On /menu/request, /menu/history, and /menu/profile, keep screens clean and unobscured
-      const path = window.location.pathname;
-      const hash = window.location.hash;
-      const isNonHome = path.includes('/request') || hash.includes('/request') ||
-                        path.includes('/history') || hash.includes('/history') ||
-                        path.includes('/profile') || hash.includes('/profile');
-      
-      const activeAppRequest = document.querySelector('app-request:not(.ion-page-hidden)');
-      const activeAppHistory = document.querySelector('app-history:not(.ion-page-hidden)');
-      const activeAppProfile = document.querySelector('app-profile:not(.ion-page-hidden)');
-
-      if (isNonHome || activeAppRequest || activeAppHistory || activeAppProfile) {
-        fab.style.display = 'none';
-      } else {
-        fab.style.display = 'flex';
-      }
-
-      fab.classList.remove('verified', 'unregistered');
-      if (statusData && statusData.is_verified) {
-        fab.classList.add('verified');
-      } else if (!statusData || !statusData.is_registered) {
-        fab.classList.add('unregistered');
-      }
-    }
-
     const homeCard = getOrInjectHomeCard();
     if (homeCard) {
-      if (!statusData || !statusData.is_registered) {
-        homeCard.className = 'face-id-home-card danger';
+      if (state.isLoadingStatus && !statusData) {
+        homeCard.className = 'face-id-home-card loading';
         homeCard.innerHTML = `
           <div class="face-card-left">
-            <div class="face-card-icon danger">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-                <circle cx="12" cy="13" r="4"></circle>
-              </svg>
-            </div>
-            <div class="face-card-info">
-              <div class="face-card-title-row">
-                <span class="face-card-title">Perekaman Wajah Diperlukan</span>
-                <span class="face-card-badge danger">Wajib</span>
-              </div>
-              <div class="face-card-subtitle">Scan biometrik 5 sudut untuk mengaktifkan fitur absensi</div>
-            </div>
-          </div>
-          <button class="face-card-btn danger" onclick="window.FaceBiometric.openScanner()">
-            <span>Daftar Sekarang ➔</span>
-          </button>
-        `;
-        homeCard.style.display = 'flex';
-      } else if (statusData && !statusData.is_verified) {
-        homeCard.className = 'face-id-home-card warning';
-        homeCard.innerHTML = `
-          <div class="face-card-left">
-            <div class="face-card-icon warning">
+            <div class="face-card-icon loading">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="10"></circle>
                 <polyline points="12 6 12 12 16 14"></polyline>
@@ -330,15 +329,17 @@
             </div>
             <div class="face-card-info">
               <div class="face-card-title-row">
-                <span class="face-card-title">Menunggu Verifikasi Admin</span>
-                <span class="face-card-badge warning">Pending</span>
+                <span class="face-card-title">Memeriksa Status Face ID</span>
+                <span class="face-card-badge loading">Sinkron</span>
               </div>
-              <div class="face-card-subtitle">Wajah berhasil direkam, menunggu persetujuan HRD portal</div>
+              <div class="face-card-subtitle">Sedang mengecek data biometrik wajah Anda ke server...</div>
             </div>
           </div>
-          <button class="face-card-btn warning" onclick="window.FaceBiometric.openScanner()">
-            <span>Scan Ulang</span>
-          </button>
+          <div class="face-card-actions">
+            <button type="button" class="face-card-btn loading" onclick="window.FaceBiometric.openScanner()">
+              <span>Buka Scanner</span>
+            </button>
+          </div>
         `;
         homeCard.style.display = 'flex';
       } else if (statusData && statusData.is_verified) {
@@ -359,17 +360,111 @@
               <div class="face-card-subtitle">Presensi siap dengan deteksi wajah otomatis</div>
             </div>
           </div>
-          <button class="face-card-btn success" onclick="window.FaceBiometric.openScanner()">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-              <circle cx="12" cy="13" r="4"></circle>
-            </svg>
-            <span>Uji Face ID</span>
-          </button>
+          <div class="face-card-actions">
+            <button type="button" class="face-card-btn success" onclick="window.FaceBiometric.openScanner()">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                <circle cx="12" cy="13" r="4"></circle>
+              </svg>
+              <span>Uji Face ID</span>
+            </button>
+          </div>
+        `;
+        homeCard.style.display = 'flex';
+      } else if (statusData && statusData.is_registered && !statusData.is_verified) {
+        homeCard.className = 'face-id-home-card warning';
+        homeCard.innerHTML = `
+          <div class="face-card-left">
+            <div class="face-card-icon warning">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polyline points="12 6 12 12 16 14"></polyline>
+              </svg>
+            </div>
+            <div class="face-card-info">
+              <div class="face-card-title-row">
+                <span class="face-card-title">Menunggu Verifikasi Admin</span>
+                <span class="face-card-badge warning">Pending</span>
+              </div>
+              <div class="face-card-subtitle">Wajah berhasil direkam, menunggu persetujuan Admin/HRD sekolah</div>
+            </div>
+          </div>
+          <div class="face-card-actions">
+            <button type="button" class="face-card-btn warning" onclick="window.FaceBiometric.openScanner()">
+              <span>Scan Ulang</span>
+            </button>
+          </div>
+        `;
+        homeCard.style.display = 'flex';
+      } else {
+        const subtitleText = state.statusError
+          ? 'Belum terhubung ke server status (' + state.statusError + '). Anda tetap bisa langsung scan wajah.'
+          : 'Scan 5 sudut wajah (~10 detik) sebelum melakukan absensi pertama kali';
+        homeCard.className = 'face-id-home-card danger';
+        homeCard.innerHTML = `
+          <div class="face-card-left">
+            <div class="face-card-icon danger">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                <circle cx="12" cy="13" r="4"></circle>
+              </svg>
+            </div>
+            <div class="face-card-info">
+              <div class="face-card-title-row">
+                <span class="face-card-title">Perekaman Wajah Diperlukan</span>
+                <span class="face-card-badge danger">Wajib</span>
+              </div>
+              <div class="face-card-subtitle">${subtitleText}</div>
+            </div>
+          </div>
+          <div class="face-card-actions">
+            ${state.statusError ? `<button type="button" class="face-card-btn loading" onclick="window.FaceBiometric.refreshStatus()"><span>Muat Ulang</span></button>` : ''}
+            <button type="button" class="face-card-btn danger" onclick="window.FaceBiometric.openScanner()">
+              <span>Mulai Rekam Wajah ➔</span>
+            </button>
+          </div>
         `;
         homeCard.style.display = 'flex';
       }
     }
+
+    const fab = document.getElementById('face-id-fab');
+    if (fab) {
+      const path = window.location.pathname || '';
+      const hash = window.location.hash || '';
+      const isNonHome = path.includes('/request') || hash.includes('/request') ||
+                        path.includes('/history') || hash.includes('/history') ||
+                        path.includes('/profile') || hash.includes('/profile') ||
+                        path.includes('/camera')  || hash.includes('/camera') ||
+                        path.includes('/signin')  || hash.includes('/signin');
+
+      const activeAppRequest = document.querySelector('app-request:not(.ion-page-hidden)');
+      const activeAppHistory = document.querySelector('app-history:not(.ion-page-hidden)');
+      const activeAppProfile = document.querySelector('app-profile:not(.ion-page-hidden)');
+      const homeCardVisible = !!(homeCard && homeCard.style.display === 'flex' && document.querySelector('app-home:not(.ion-page-hidden)'));
+
+      // Sembunyikan floating button jika kartu status sudah tampil rapi di Beranda, agar tidak menimpa tombol Request Izin
+      if (isNonHome || activeAppRequest || activeAppHistory || activeAppProfile || homeCardVisible || !state.currentUser) {
+        fab.style.display = 'none';
+      } else {
+        fab.style.display = 'flex';
+      }
+
+      fab.classList.remove('verified', 'unregistered');
+      if (statusData && statusData.is_verified) {
+        fab.classList.add('verified');
+      } else if (!statusData || !statusData.is_registered) {
+        fab.classList.add('unregistered');
+      }
+    }
+  }
+
+  async function refreshStatus() {
+    const user = await getCurrentUser();
+    if (user && user.pegawai_id) {
+      return fetchFaceStatus(user.pegawai_id);
+    }
+    return null;
   }
 
   // 8. Inject DOM Elements (FAB & Modal)
@@ -390,51 +485,103 @@
     fab.onclick = () => window.FaceBiometric.openScanner();
     document.body.appendChild(fab);
 
-    // B. Fullscreen Scanner Modal
+    // B. Fullscreen Scanner Modal (Responsive Wrapper)
     const modal = document.createElement('div');
     modal.id = 'face-scanner-modal';
     modal.className = 'face-scanner-overlay';
     modal.innerHTML = `
-      <div class="face-scanner-header">
-        <div>
-          <h3>Perekaman Biometrik Wajah</h3>
-          <small style="color:#94a3b8;">Panduan Pemindaian 5 Sudut (Anti Titip Absen)</small>
+      <div class="face-scanner-sheet">
+        <div class="face-scanner-header">
+          <div>
+            <h3>Perekaman Biometrik Wajah</h3>
+            <small>Langkah mudah 5 sudut — otomatis atau klik Ambil Sudut Ini</small>
+          </div>
+          <button type="button" class="face-scanner-close" aria-label="Tutup" onclick="window.FaceBiometric.closeScanner()">✕</button>
         </div>
-        <button class="face-scanner-close" onclick="window.FaceBiometric.closeScanner()">✕</button>
-      </div>
 
-      <div class="face-angle-stepper" id="face-stepper">
-        <div class="angle-step-pill active" id="step-pill-0">1. Depan</div>
-        <div class="angle-step-pill" id="step-pill-1">2. Kanan</div>
-        <div class="angle-step-pill" id="step-pill-2">3. Kiri</div>
-        <div class="angle-step-pill" id="step-pill-3">4. Atas</div>
-        <div class="angle-step-pill" id="step-pill-4">5. Bawah</div>
-      </div>
+        <div class="face-angle-stepper" id="face-stepper">
+          <div class="angle-step-pill active" id="step-pill-0">1. Depan</div>
+          <div class="angle-step-pill" id="step-pill-1">2. Kanan</div>
+          <div class="angle-step-pill" id="step-pill-2">3. Kiri</div>
+          <div class="angle-step-pill" id="step-pill-3">4. Atas</div>
+          <div class="angle-step-pill" id="step-pill-4">5. Bawah</div>
+        </div>
 
-      <div class="face-viewfinder-container">
-        <video id="face-scanner-video" autoplay playsinline muted></video>
-        <canvas id="face-scanner-canvas"></canvas>
-        <div class="face-scanner-radar scanning" id="face-scanner-radar"></div>
-      </div>
+        <div class="face-viewfinder-wrap">
+          <div class="face-viewfinder-container">
+            <video id="face-scanner-video" autoplay playsinline webkit-playsinline muted></video>
+            <canvas id="face-scanner-canvas"></canvas>
+            <div class="face-scanner-radar scanning" id="face-scanner-radar"></div>
+            <div class="face-direction-hint" id="face-direction-hint">🙂 Lurus ke Kamera</div>
+          </div>
+        </div>
 
-      <div class="face-prompt-box">
-        <div class="prompt-angle-title" id="face-prompt-title">Hadap Lurus ke Depan</div>
-        <p class="prompt-instruction" id="face-prompt-desc">Posisikan wajah tepat di lingkaran dan tatap lurus kamera.</p>
-        <div id="face-status-text" style="font-size:11px; color:#38bdf8; margin-top:6px; font-weight:600;">Menyiapkan kamera & model AI...</div>
-      </div>
+        <div class="face-prompt-box" id="face-prompt-box">
+          <div class="prompt-angle-title" id="face-prompt-title">1/5 • Hadap Lurus ke Depan</div>
+          <p class="prompt-instruction" id="face-prompt-desc">Posisikan wajah tepat di lingkaran dan tatap lurus kamera.</p>
+          <div class="face-hold-track">
+            <div class="face-hold-fill" id="face-hold-fill"></div>
+          </div>
+          <div id="face-status-text" class="face-status-text">Menyiapkan kamera & model AI...</div>
+        </div>
 
-      <div class="face-scanner-actions">
-        <button class="btn-cancel-scan" onclick="window.FaceBiometric.closeScanner()">Batal</button>
-        <button class="btn-manual-snap" id="btn-manual-snap" onclick="window.FaceBiometric.snapCurrentAngle()">Ambil Sudut Ini</button>
+        <div class="face-upload-retry-box" id="face-upload-retry-box" style="display:none;">
+          <div class="retry-title">⚠️ Gagal Mengirim Data Wajah</div>
+          <p class="retry-desc" id="face-retry-error-msg">Terjadi gangguan koneksi. Data scan 5 sudut Anda masih tersimpan.</p>
+          <div class="retry-actions">
+            <button type="button" class="btn-retry-upload" id="btn-retry-upload">🔄 Kirim Ulang</button>
+            <button type="button" class="btn-rescan-upload" id="btn-rescan-upload">📸 Scan Ulang</button>
+          </div>
+        </div>
+
+        <div class="face-scanner-actions" id="face-scanner-actions">
+          <button type="button" class="btn-cancel-scan" id="btn-cancel-scan" onclick="window.FaceBiometric.closeScanner()">Batal</button>
+          <button type="button" class="btn-manual-snap" id="btn-manual-snap" onclick="window.FaceBiometric.snapCurrentAngle()">📸 Ambil Sudut Ini</button>
+        </div>
       </div>
     `;
     document.body.appendChild(modal);
+
+    const retryBtn = document.getElementById('btn-retry-upload');
+    if (retryBtn) {
+      retryBtn.onclick = () => {
+        if (!state.isSubmitting) submitBiometricRegistration();
+      };
+    }
+    const rescanBtn = document.getElementById('btn-rescan-upload');
+    if (rescanBtn) {
+      rescanBtn.onclick = () => openScanner();
+    }
+  }
+
+  function setHoldProgress(pct) {
+    const fill = document.getElementById('face-hold-fill');
+    if (fill) {
+      const clamped = Math.max(0, Math.min(100, pct));
+      fill.style.width = clamped + '%';
+    }
+  }
+
+  function setScannerBusy(busy) {
+    const snapBtn = document.getElementById('btn-manual-snap');
+    const cancelBtn = document.getElementById('btn-cancel-scan');
+    if (snapBtn) snapBtn.disabled = !!busy;
+    if (cancelBtn) cancelBtn.disabled = !!busy;
   }
 
   // 9. Camera Lifecycle for Scanner
   async function startCamera() {
     const video = document.getElementById('face-scanner-video');
-    if (!video) return;
+    if (!video) return false;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    video.muted = true;
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast('Kamera Tidak Didukung', 'Browser ini tidak mendukung akses kamera. Gunakan Chrome atau Safari versi terbaru melalui HTTPS.', 'warning', 5000);
+      closeScanner();
+      return false;
+    }
 
     try {
       const constraints = {
@@ -446,10 +593,18 @@
         audio: false
       };
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      const modalEl = document.getElementById('face-scanner-modal');
+      if (!modalEl || !modalEl.classList.contains('active')) {
+        stream.getTracks().forEach(track => track.stop());
+        return false;
+      }
       state.activeStream = stream;
       video.srcObject = stream;
-      await new Promise(res => { video.onloadedmetadata = () => res(); });
-      video.play();
+      await new Promise(res => {
+        if (video.readyState >= 1) return res();
+        video.onloadedmetadata = () => res();
+      });
+      await video.play();
       return true;
     } catch (err) {
       showToast('Izin Kamera Dibutuhkan', 'Gagal mengakses kamera: ' + err.message + '. Pastikan izin kamera telah diberikan di browser.', 'warning', 5000);
@@ -478,28 +633,49 @@
     const modal = document.getElementById('face-scanner-modal');
     if (!modal) return;
 
+    stopCamera();
     modal.classList.add('active');
     state.currentStepIndex = 0;
+    state.isSubmitting = false;
+    state.baseline = { yawRatio: 0.5, pitchRatio: 0.72 };
+    isProcessingFrame = false;
+    isSnapping = false;
+    angleHoldCounter = 0;
     state.capturedData = { front: null, right: null, left: null, up: null, down: null, foto_sample: null };
+
+    const retryBox = document.getElementById('face-upload-retry-box');
+    const actionsBox = document.getElementById('face-scanner-actions');
+    if (retryBox) retryBox.style.display = 'none';
+    if (actionsBox) actionsBox.style.display = 'flex';
+    setScannerBusy(false);
+    setHoldProgress(0);
     updateStepUI();
 
     const statusText = document.getElementById('face-status-text');
-    if (statusText) statusText.innerText = 'Memuat modul AI biometrik wajah...';
+    if (statusText) statusText.innerText = 'Menyiapkan kamera & modul AI wajah...';
 
-    const okCamera = await startCamera();
-    if (!okCamera) return;
+    // Muat kamera dan model AI secara paralel agar jauh lebih cepat
+    const [okCamera, okModels] = await Promise.all([
+      startCamera(),
+      loadFaceModels()
+    ]);
 
-    const okModels = await loadFaceModels();
+    if (!okCamera || !state.activeStream) return;
+
     if (!okModels) {
-      if (statusText) statusText.innerText = 'Gagal memuat model Face-API. Periksa koneksi internet Anda.';
+      if (statusText) statusText.innerText = 'Gagal memuat model AI wajah. Periksa koneksi internet Anda lalu coba lagi.';
       return;
     }
 
-    if (statusText) statusText.innerText = 'Wajah terdeteksi! Silakan ikuti instruksi sudut.';
+    if (statusText) statusText.innerText = 'Kamera siap! Posisikan wajah di dalam oval.';
     startScanningLoop();
   }
 
   function closeScanner() {
+    state.isSubmitting = false;
+    isProcessingFrame = false;
+    isSnapping = false;
+    angleHoldCounter = 0;
     const modal = document.getElementById('face-scanner-modal');
     if (modal) modal.classList.remove('active');
     stopCamera();
@@ -509,8 +685,13 @@
     const step = state.steps[state.currentStepIndex];
     if (!step) return;
 
-    document.getElementById('face-prompt-title').innerText = step.title;
-    document.getElementById('face-prompt-desc').innerText = step.desc;
+    const titleEl = document.getElementById('face-prompt-title');
+    const descEl = document.getElementById('face-prompt-desc');
+    const hintEl = document.getElementById('face-direction-hint');
+    if (titleEl) titleEl.innerText = step.title;
+    if (descEl) descEl.innerText = step.desc;
+    if (hintEl) hintEl.innerText = step.hint;
+    setHoldProgress(0);
 
     for (let i = 0; i < state.steps.length; i++) {
       const pill = document.getElementById('step-pill-' + i);
@@ -524,7 +705,27 @@
 
   // 11. Scanner Real-Time Loop & Angle Estimation
   let isProcessingFrame = false;
+  let isSnapping = false;
   let angleHoldCounter = 0;
+  const HOLD_FRAMES_REQUIRED = 3;
+
+  function computeHeadPoseMetrics(landmarks) {
+    const nose = landmarks.getNose()[3]; // Tip of nose
+    const leftEye = landmarks.getLeftEye()[0];
+    const rightEye = landmarks.getRightEye()[3];
+    const jaw = landmarks.getJawOutline();
+    const leftCheek = jaw[1];
+    const rightCheek = jaw[15];
+
+    const faceWidth = Math.max(20, Math.abs(rightCheek.x - leftCheek.x));
+    const facePosRatio = (nose.x - leftCheek.x) / faceWidth; // ~0.50 centered
+
+    const eyeMidY = (leftEye.y + rightEye.y) / 2;
+    const chinY = jaw[8].y;
+    const pitchRatio = (nose.y - eyeMidY) / Math.max(10, chinY - nose.y);
+
+    return { facePosRatio, pitchRatio };
+  }
 
   async function startScanningLoop() {
     const video = document.getElementById('face-scanner-video');
@@ -532,62 +733,65 @@
     const statusText = document.getElementById('face-status-text');
 
     async function frame() {
-      if (!state.activeStream) return;
+      if (!state.activeStream || state.isSubmitting) return;
 
-      if (!isProcessingFrame && state.isModelsLoaded && video.readyState === 4) {
+      if (!isProcessingFrame && !isSnapping && state.isModelsLoaded && video && video.readyState >= 2) {
         isProcessingFrame = true;
         try {
           const detection = await faceapi.detectSingleFace(
             video,
-            new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 })
+            new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 })
           ).withFaceLandmarks().withFaceDescriptor();
 
+          if (!state.activeStream || state.isSubmitting) {
+            isProcessingFrame = false;
+            return;
+          }
+
+          const currentStepObj = state.steps[state.currentStepIndex];
+          if (!currentStepObj) {
+            isProcessingFrame = false;
+            return;
+          }
+
           if (detection) {
-            radar.classList.add('scanning');
-            const landmarks = detection.landmarks;
-            const nose = landmarks.getNose()[3]; // Tip of nose
-            const leftEye = landmarks.getLeftEye()[0];
-            const rightEye = landmarks.getRightEye()[3];
-            const jaw = landmarks.getJawOutline();
-
-            const distLeft = Math.abs(nose.x - leftEye.x);
-            const distRight = Math.abs(nose.x - rightEye.x);
-            const ratioYaw = distLeft / (distRight || 1); // Left vs right eye ratio
-
-            const eyeMidY = (leftEye.y + rightEye.y) / 2;
-            const chinY = jaw[8].y;
-            const pitchRatio = (nose.y - eyeMidY) / ((chinY - nose.y) || 1);
-
-            const currentStep = state.steps[state.currentStepIndex].id;
+            if (radar) radar.classList.add('scanning');
+            const metrics = computeHeadPoseMetrics(detection.landmarks);
+            const { facePosRatio, pitchRatio } = metrics;
+            const currentStep = currentStepObj.id;
             let angleMatches = false;
 
+            // Catatan: <video> dicerminkan dengan CSS scaleX(-1), sehingga arah "Kanan" di layar = sisi kiri piksel video (ratio kecil).
             if (currentStep === 'front') {
-              angleMatches = (ratioYaw >= 0.75 && ratioYaw <= 1.35) && (pitchRatio >= 0.7 && pitchRatio <= 1.3);
+              angleMatches = (facePosRatio >= 0.36 && facePosRatio <= 0.64);
             } else if (currentStep === 'right') {
-              angleMatches = ratioYaw > 1.4; // Nose closer to right
+              angleMatches = (facePosRatio <= Math.min(0.43, state.baseline.yawRatio - 0.055));
             } else if (currentStep === 'left') {
-              angleMatches = ratioYaw < 0.7; // Nose closer to left
+              angleMatches = (facePosRatio >= Math.max(0.57, state.baseline.yawRatio + 0.055));
             } else if (currentStep === 'up') {
-              angleMatches = pitchRatio < 0.75; // Chin lower, nose higher
+              angleMatches = (pitchRatio <= state.baseline.pitchRatio * 0.86);
             } else if (currentStep === 'down') {
-              angleMatches = pitchRatio > 1.35; // Chin higher, nose lower
+              angleMatches = (pitchRatio >= state.baseline.pitchRatio * 1.16);
             }
 
             if (angleMatches) {
               angleHoldCounter++;
-              statusText.innerText = `Sudut pas! Tahan posisi... (${angleHoldCounter}/4)`;
-              if (angleHoldCounter >= 4) {
-                // Auto snap this angle!
-                snapCurrentAngle(detection.descriptor);
+              setHoldProgress((angleHoldCounter / HOLD_FRAMES_REQUIRED) * 100);
+              if (statusText) statusText.innerText = `Sudut pas! Tahan sebentar... (${angleHoldCounter}/${HOLD_FRAMES_REQUIRED})`;
+              if (angleHoldCounter >= HOLD_FRAMES_REQUIRED) {
                 angleHoldCounter = 0;
+                await snapCurrentAngle(detection.descriptor, metrics);
               }
             } else {
               angleHoldCounter = 0;
-              statusText.innerText = 'Posisikan kepala sesuai instruksi di atas.';
+              setHoldProgress(12);
+              if (statusText) statusText.innerText = 'Wajah terdeteksi — ikuti arah gerakan atau klik Ambil Sudut Ini.';
             }
           } else {
-            radar.classList.remove('scanning');
-            statusText.innerText = 'Wajah tidak terdeteksi. Harap hadapkan wajah ke kamera.';
+            angleHoldCounter = 0;
+            setHoldProgress(0);
+            if (radar) radar.classList.remove('scanning');
+            if (statusText) statusText.innerText = 'Wajah belum terlihat jelas. Pastikan pencahayaan terang.';
           }
         } catch (e) {
           console.warn('Frame processing error:', e);
@@ -595,64 +799,103 @@
         isProcessingFrame = false;
       }
 
-      requestAnimationFrame(frame);
+      if (state.activeStream && !state.isSubmitting) {
+        requestAnimationFrame(frame);
+      }
     }
 
     requestAnimationFrame(frame);
   }
 
   // 12. Snap Current Angle Descriptor
-  async function snapCurrentAngle(directDescriptor = null) {
+  async function snapCurrentAngle(directDescriptor = null, poseMetrics = null) {
+    if (state.isSubmitting || isSnapping) return;
+    const stepObj = state.steps[state.currentStepIndex];
+    if (!stepObj) return;
+
+    isSnapping = true;
     const video = document.getElementById('face-scanner-video');
     const statusText = document.getElementById('face-status-text');
     const radar = document.getElementById('face-scanner-radar');
 
-    let desc = directDescriptor;
-    if (!desc) {
-      if (statusText) statusText.innerText = 'Mengambil biometrik wajah...';
-      try {
-        const detection = await faceapi.detectSingleFace(
-          video,
-          new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 })
-        ).withFaceLandmarks().withFaceDescriptor();
-        if (detection) desc = detection.descriptor;
-      } catch (e) {}
-    }
+    try {
+      let desc = directDescriptor;
+      let metrics = poseMetrics;
+      if (!desc) {
+        setScannerBusy(true);
+        if (statusText) statusText.innerText = 'Mengambil sampel wajah...';
+        try {
+          const detection = await faceapi.detectSingleFace(
+            video,
+            new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.3 })
+          ).withFaceLandmarks().withFaceDescriptor();
+          if (detection) {
+            desc = detection.descriptor;
+            metrics = computeHeadPoseMetrics(detection.landmarks);
+          }
+        } catch (e) {}
+        setScannerBusy(false);
+      }
 
-    if (!desc) {
-      showToast('Wajah Kurang Jelas', 'Wajah tidak terdeteksi secara jelas! Harap pastikan pencahayaan cukup.', 'warning', 3500);
-      return;
-    }
+      if (!desc) {
+        if (statusText) statusText.innerText = 'Wajah belum terdeteksi! Dekatkan wajah & pastikan cahaya cukup.';
+        showToast('Wajah Kurang Jelas', 'Wajah tidak terdeteksi secara jelas! Pastikan wajah berada di dalam oval & terang.', 'warning', 3200);
+        return;
+      }
 
-    // Audio & visual feedback
-    playTone(1046, 0.18); // High C chime
-    if (radar) {
-      radar.classList.add('matched');
-      setTimeout(() => radar.classList.remove('matched'), 500);
-    }
+      // Audio & visual feedback
+      playTone(1046, 0.16);
+      setHoldProgress(100);
+      if (radar) {
+        radar.classList.add('matched');
+        setTimeout(() => radar.classList.remove('matched'), 450);
+      }
 
-    const stepId = state.steps[state.currentStepIndex].id;
-    state.capturedData[stepId] = Array.from(desc);
+      const stepId = stepObj.id;
+      state.capturedData[stepId] = Array.from(desc);
 
-    // If front angle, also capture high-resolution photo sample
-    if (stepId === 'front' || !state.capturedData.foto_sample) {
-      const snapCanvas = document.createElement('canvas');
-      snapCanvas.width = video.videoWidth || 640;
-      snapCanvas.height = video.videoHeight || 480;
-      const ctx = snapCanvas.getContext('2d');
-      // Mirror to match preview
-      ctx.translate(snapCanvas.width, 0);
-      ctx.scale(-1, 1);
-      ctx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
-      state.capturedData.foto_sample = snapCanvas.toDataURL('image/jpeg', 0.85);
-    }
+      if (stepId === 'front' && metrics) {
+        state.baseline = {
+          yawRatio: metrics.facePosRatio,
+          pitchRatio: metrics.pitchRatio
+        };
+      }
 
-    state.currentStepIndex++;
-    if (state.currentStepIndex < state.steps.length) {
-      updateStepUI();
-    } else {
-      // All 5 angles completed! Submit to backend
-      submitBiometricRegistration();
+      // Capture compressed photo sample (~30-45 KB) on front step (or if none yet)
+      if (stepId === 'front' || !state.capturedData.foto_sample) {
+        const vw = video.videoWidth || 640;
+        const vh = video.videoHeight || 480;
+        const maxDim = 480;
+        const scale = Math.min(1, maxDim / Math.max(vw, vh));
+        const snapCanvas = document.createElement('canvas');
+        snapCanvas.width = Math.max(160, Math.round(vw * scale));
+        snapCanvas.height = Math.max(120, Math.round(vh * scale));
+        const ctx = snapCanvas.getContext('2d');
+        ctx.translate(snapCanvas.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+        state.capturedData.foto_sample = snapCanvas.toDataURL('image/jpeg', 0.78);
+      }
+
+      state.currentStepIndex++;
+      if (state.currentStepIndex < state.steps.length) {
+        angleHoldCounter = 0;
+        updateStepUI();
+      } else {
+        // Tandai semua pill selesai
+        for (let i = 0; i < state.steps.length; i++) {
+          const pill = document.getElementById('step-pill-' + i);
+          if (pill) {
+            pill.classList.remove('active');
+            pill.classList.add('completed');
+          }
+        }
+        // Matikan kamera dulu agar hemat baterai & UI siap kirim data
+        stopCamera();
+        submitBiometricRegistration();
+      }
+    } finally {
+      isSnapping = false;
     }
   }
 
@@ -683,15 +926,37 @@
     if (el) el.style.display = 'none';
   }
 
-  // 14. Submit 5-Angle Registration to Backend
+  // 14. Submit 5-Angle Registration to Backend (With Retry Protection & Progress UI)
   async function submitBiometricRegistration() {
+    if (state.isSubmitting) return;
+    state.isSubmitting = true;
+
     const statusText = document.getElementById('face-status-text');
-    if (statusText) statusText.innerText = '✅ Perekaman 5 sudut selesai! Mengunggah ke server...';
+    const titleEl = document.getElementById('face-prompt-title');
+    const descEl = document.getElementById('face-prompt-desc');
+    const retryBox = document.getElementById('face-upload-retry-box');
+    const retryMsg = document.getElementById('face-retry-error-msg');
+    const actionsBox = document.getElementById('face-scanner-actions');
+
+    if (retryBox) retryBox.style.display = 'none';
+    if (actionsBox) actionsBox.style.display = 'flex';
+    setScannerBusy(true);
+    setHoldProgress(100);
+    if (titleEl) titleEl.innerText = 'Menyimpan Data Wajah...';
+    if (descEl) descEl.innerText = 'Mohon tunggu sebentar, sedang mengirim data biometrik ke server sekolah.';
+    if (statusText) statusText.innerText = '⏳ Perekaman 5 sudut selesai! Mengunggah ke server...';
 
     const user = await getCurrentUser();
+    if (!user || !user.pegawai_id) {
+      state.isSubmitting = false;
+      setScannerBusy(false);
+      showToast('Sesi Berakhir', 'ID Pegawai tidak ditemukan. Silakan login kembali.', 'error', 4500);
+      closeScanner();
+      return;
+    }
+
     const payload = {
       id: user.pegawai_id,
-      image_sample: state.capturedData.foto_sample,
       foto_sample: state.capturedData.foto_sample,
       descriptor_front: JSON.stringify(state.capturedData.front),
       descriptor_right: JSON.stringify(state.capturedData.right || state.capturedData.front),
@@ -701,21 +966,54 @@
     };
 
     try {
-      const res = await fetch(API_BASE + 'rest_post/face_register', {
+      const res = await fetchWithTimeout(API_BASE + 'rest_post/face_register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
-      });
-      const data = await res.json();
+      }, 25000);
+
+      if (!res.ok) {
+        throw new Error('Server mengembalikan status HTTP ' + res.status);
+      }
+
+      let data = null;
+      try {
+        data = await res.json();
+      } catch (parseErr) {
+        throw new Error('Respon server bukan JSON yang valid.');
+      }
+
+      if (!data || data.status === false) {
+        throw new Error((data && data.msg) ? data.msg : 'Gagal menyimpan data biometrik di server.');
+      }
+
+      state.biometricStatus = {
+        status: true,
+        is_registered: true,
+        is_verified: false,
+        foto_sample: data.foto_sample || ''
+      };
+      state.statusError = null;
+      state.isSubmitting = false;
+
       closeScanner();
+      updateUIStatus(state.biometricStatus);
 
       playTone(1318, 0.3); // High E confirmation
-      const successMsg = (data && data.msg) ? data.msg : 'Perekaman wajah biometrik berhasil disimpan! Menunggu verifikasi dan persetujuan dari Admin/HRD sekolah.';
-      showToast('Perekaman Wajah Berhasil', successMsg, 'success', 5000);
+      const successMsg = data.msg || 'Perekaman wajah biometrik berhasil disimpan! Menunggu verifikasi dan persetujuan dari Admin/HRD sekolah.';
+      showToast('Perekaman Wajah Berhasil', successMsg, 'success', 5500);
       fetchFaceStatus(user.pegawai_id);
     } catch (err) {
-      showToast('Gagal Mengunggah', 'Gagal mengunggah data biometrik: ' + err.message, 'error', 4500);
-      closeScanner();
+      state.isSubmitting = false;
+      setScannerBusy(false);
+      const errMsg = (err && err.message) ? err.message : 'Koneksi gagal';
+      if (statusText) statusText.innerText = '❌ Gagal mengunggah: ' + errMsg;
+      if (titleEl) titleEl.innerText = 'Upload Tertunda';
+      if (descEl) descEl.innerText = 'Data 5 sudut Anda masih tersimpan. Klik Kirim Ulang untuk mencoba lagi.';
+      if (retryMsg) retryMsg.innerText = 'Detail: ' + errMsg + '. Data scan 5 sudut Anda tetap aman — klik Kirim Ulang.';
+      if (retryBox) retryBox.style.display = 'block';
+      if (actionsBox) actionsBox.style.display = 'none';
+      showToast('Gagal Mengunggah', 'Gagal mengunggah data biometrik: ' + errMsg, 'error', 5000);
     }
   }
 
@@ -857,8 +1155,7 @@
     liveWatcher.consecutiveMatches = 0;
     const hud = document.getElementById('face-live-hud');
     if (hud) hud.remove();
-    const fab = document.getElementById('face-id-fab');
-    if (fab) fab.style.display = 'flex';
+    updateUIStatus(state.biometricStatus);
   }
 
   async function checkAndAttachLiveAttendanceWatcher() {
@@ -1137,14 +1434,21 @@
 
       if (!state.currentUser) {
         const u = await getCurrentUser();
-        if (u && u.pegawai_id) fetchFaceStatus(u.pegawai_id);
-      } else if (state.biometricStatus) {
+        if (u && u.pegawai_id) {
+          fetchFaceStatus(u.pegawai_id);
+        } else {
+          updateUIStatus(null);
+        }
+      } else {
         updateUIStatus(state.biometricStatus);
+        if (state.statusError && !state.isLoadingStatus && (Date.now() - state.lastStatusFetchAt) > 10000) {
+          fetchFaceStatus(state.currentUser.pegawai_id);
+        }
       }
     }, 800);
 
     window.addEventListener('popstate', () => {
-      if (state.biometricStatus) setTimeout(() => updateUIStatus(state.biometricStatus), 400);
+      setTimeout(() => updateUIStatus(state.biometricStatus), 350);
       setTimeout(checkAndAttachLiveAttendanceWatcher, 300);
     });
   }
@@ -1163,6 +1467,7 @@
     snapCurrentAngle,
     verifyAttendance,
     fetchFaceStatus,
+    refreshStatus,
     getCurrentUser,
     showToast,
     checkAndAttachLiveAttendanceWatcher,

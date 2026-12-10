@@ -1638,6 +1638,56 @@ Pada skema sebelumnya, seluruh cabang ekstra dicampur dalam 1 checklist nama sis
 - Audit kode statis & pemeriksaan alur responsif selesai dilakukan pada seluruh modul Face Recognition dan 7 submenu Penggajian.
 - Uji interaktif Chrome DevTools (`browser` subagent) belum dapat tersambung ke sesi Chrome pengguna karena fitur remote debugging (`chrome://inspect/#remote-debugging` / `DevToolsActivePort`) belum aktif pada browser Chrome lokal saat sesi ini dijalankan.
 
+---
+
+## 📱 Perbaikan Pendaftaran Wajah Portal Guru (`Failed to fetch`), Responsivitas Mobile, & Alur First-Time Onboarding
+**Tanggal:** 10 Desember 2026  
+**Status:** Selesai Diimplementasikan & Diverifikasi via Uji API Lokal + Simulasi DOM/Flow
+
+### A. Akar Masalah (*Root Cause*) yang Ditemukan:
+1. **Endpoint API Masih Terkunci ke `https://sdmis.sch.id/api/` pada Portal Staging & Subdomain**:
+   - Pada [face-biometric.js](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/js/face-biometric.js) (`getDynamicApiBase()`) dan [main.0633d0b9a2d03ffa.js](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/main.0633d0b9a2d03ffa.js) (`this.server`), seluruh domain non-localhost langsung diarahkan ke `https://sdmis.sch.id/api/`.
+   - Saat guru membuka portal testing `https://presensi.administrasi.mentariku.org/`, request pendaftaran wajah (`rest_post/face_register`) dan pengecekan status (`rest_post/face_status`) memanggil `sdmis.sch.id` (domain lama yang tidak memuat endpoint/database staging `u983578927_absensi_dev`), sehingga muncul toast **`Gagal Mengunggah — Gagal mengunggah data biometrik: Failed to fetch`** dan kartu status di `/menu/home` tidak tampil.
+2. **Tombol Melayang `#face-id-fab` Menimpa Tombol `Request Izin` & Modal Scanner Kurang Responsif**:
+   - Pada [face-biometric.css](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/css/face-biometric.css), `.face-id-fab` diposisikan fixed di `bottom: 80px; right: 18px;`, menimpa tombol **Request Izin** di layar mobile `/menu/home`.
+   - Modal pemindaian `.face-scanner-overlay` belum mendukung tinggi viewport dinamis (`100dvh`) dan scroll vertikal (`overflow-y: auto`), sedangkan `.face-viewfinder-container` berukuran kaku `290px × 380px` sehingga berisiko terpotong pada HP berlayar pendek (`<= 680px`).
+3. **Kendala Alur Perekaman Pertama Kali (Mirroring Kamera, Payload Besar, & Hilangnya Data Scan saat Error)**:
+   - Kamera selfie menampilkan pratinjau cermin (`transform: scaleX(-1)`), namun estimasi arah kiri/kanan pada `startScanningLoop()` sebelumnya terbalik dan belum memakai baseline wajah depan.
+   - `submitBiometricRegistration()` sebelumnya mengirim dua field gambar besar yang identik (`image_sample` + `foto_sample` tanpa downscale), lalu langsung menutup modal saat upload gagal sehingga guru kehilangan hasil scan 5 sudut dan harus mengulang dari awal.
+   - Pada backend [Post_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/api/Post_model.php) dan [Rest_post.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/api/Rest_post.php), belum terdapat *auto-schema guard* jika tabel `m_pegawai_face` atau kolom `is_face_registered` belum dimigrasikan pada database baru/staging, serta belum mengembalikan JSON error terstruktur bila payload/query gagal.
+
+### B. Rincian Perubahan Kode Program:
+1. **[face-biometric.js](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/js/face-biometric.js)**:
+   - Memperbarui `getDynamicApiBase()` agar otomatis mendeteksi subdomain `presensi.*` (`https://presensi.administrasi.mentariku.org` -> `https://administrasi.mentariku.org/api/`, `https://presensi.sdmis.sch.id` -> `https://sdmis.sch.id/api/`) maupun folder lokal (`localhost`, LAN IP, atau subfolder `/presensi_webapp/`).
+   - Menampilkan `#face-id-home-card` secara langsung di Beranda `/menu/home` sejak awal (mode sinkron, belum rekam + tombol *Muat Ulang* bila offline, menunggu verifikasi, atau aktif), serta menyembunyikan `#face-id-fab` otomatis saat `#face-id-home-card` tampil agar tidak menimpa `Request Izin`.
+   - Memuat kamera & model Face-API secara paralel saat modal dibuka, memperbaiki deteksi pose kepala sesuai pratinjau cermin (`computeHeadPoseMetrics` dengan `facePosRatio` berbasis tulang pipi & kalibrasi baseline wajah depan, `HOLD_FRAMES_REQUIRED = 3`), serta menambahkan *hint* arah di dalam oval dan *progress bar* tahan pose.
+   - Mengompres `foto_sample` (maksimal dimensi `480px`, JPEG kualitas `0.78`, mengirim satu field `foto_sample`), menambahkan timeout `25` detik (`fetchWithTimeout`), serta menjaga hasil scan 5 sudut tetap aman di modal bila upload gagal dengan box **`🔄 Kirim Ulang`** & **`📸 Scan Ulang`**.
+2. **[face-biometric.css](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/css/face-biometric.css)**:
+   - Memindahkan posisi fallback `.face-id-fab` ke pojok kanan atas aman (`top: max(14px, env(safe-area-inset-top)); right: 54px;`).
+   - Merancang ulang kartu `.face-id-home-card` di layar mobile (`<= 480px`) agar instruksi terbaca utuh (`white-space: normal`) dengan tombol CTA full-width.
+   - Memperbarui `.face-scanner-overlay`, `.face-scanner-sheet`, `.face-viewfinder-container` (`clamp()` + `100dvh` + `overflow-y: auto`), `.face-live-hud-overlay` / `.face-live-radar-box`, serta komponen baru `.face-hold-track`, `.face-direction-hint`, dan `.face-upload-retry-box`.
+3. **[main.0633d0b9a2d03ffa.js](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/main.0633d0b9a2d03ffa.js)**:
+   - Memperbarui inisialisasi `this.server` agar mengikuti subdomain/host portal secara dinamis (`presensi.administrasi.mentariku.org` -> `https://administrasi.mentariku.org/api/`, `presensi.sdmis.sch.id` -> `https://sdmis.sch.id/api/`, dan localhost/LAN IP lokal).
+4. **[index.html](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/index.html)**:
+   - Menambahkan parameter *cache-busting* `?v=20261210` pada aset `face-biometric.css`, `main.0633d0b9a2d03ffa.js`, dan `face-biometric.js` agar perangkat seluler guru langsung memuat versi terbaru.
+5. **[Rest_post.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/api/Rest_post.php)** & **[Rest_get.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/api/Rest_get.php)**:
+   - Menambahkan header `Access-Control-Max-Age: 86400`, helper `_read_json_payload()` (membaca JSON raw body maupun fallback `$_POST`), serta blok `try/catch (\Throwable $e)` pada `face_register`, `face_get_descriptors`, dan `face_status` agar error PHP tetap mengembalikan JSON valid dengan header CORS utuh.
+6. **[Post_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/api/Post_model.php)**:
+   - Menambahkan helper idempoten `ensure_face_schema()` yang otomatis membuat tabel `m_pegawai_face` dan kolom `is_face_registered`, `face_similarity_score`, dan `face_status` jika belum ada pada database staging/production.
+   - Menambahkan validasi panjang vektor deskriptor, decoding Base64 ketat, fallback deskriptor opsional, pengecekan status DB `$this->db->error()`, dan pengembalian field `is_registered`, `is_verified`, dan `foto_sample` di respons `face_register`.
+
+### C. Hasil Pengujian (*Verification*):
+- `php -l` pada `Rest_post.php`, `Rest_get.php`, dan `Post_model.php`: **LOLOS (`No syntax errors detected`)**.
+- `node --check` pada `face-biometric.js` dan `main.0633d0b9a2d03ffa.js`: **LOLOS (`exit 0`)**.
+- **Simulasi Routing Multi-Domain & DOM/Retry (`node`)**:
+  - Terverifikasi resolusi `API_BASE` & `this.server` untuk `localhost`, LAN IP (`192.168.1.10`), `presensi.administrasi.mentariku.org`, `presensi.sdmis.sch.id`, dan `administrasi.mentariku.org/presensi_webapp/`.
+  - Terverifikasi saat `#face-id-home-card` tampil di `/menu/home`, `#face-id-fab` otomatis tersembunyi; saat upload gagal modal tetap terbuka menampilkan tombol **Kirim Ulang**, dan setelah upload berhasil kartu langsung beralih ke status **Menunggu Verifikasi Admin**.
+- **Uji Integrasi HTTP Endpoint Lokal XAMPP (`http://localhost/mis_dev/sdmis/api/rest_post/`)**:
+  - Preflight `OPTIONS` dari origin `https://presensi.administrasi.mentariku.org`: **HTTP 200** dengan `Access-Control-Allow-Origin` & `Max-Age: 86400`.
+  - Validasi payload kosong, vektor pendek, dan `pegawai_id` tidak valid mengembalikan JSON `{ status: false, msg: ... }` secara bersih.
+  - Simpan awal & *re-scan* pada `pegawai_id = 24` berhasil menyimpan data ke `m_pegawai_face`, menulis file gambar di `assets/uploaded/faces/`, menandai `m_pegawai.is_face_registered = 'y'`, dan terbaca kembali oleh `face_status` & `face_get_descriptors` setelah disetujui (`data uji telah dibersihkan kembali setelah tes`).
+- **Catatan Browser DevTools**: Sambungan interaktif Chrome DevTools (`browser` subagent) masih belum aktif pada mesin lokal (`DevToolsActivePort` tidak ditemukan), sehingga uji visual langsung dilakukan di browser perangkat HP/laptop pengguna saat memverifikasi tampilan layar fisik.
+
 
 
 

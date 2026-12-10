@@ -14,6 +14,7 @@ class Rest_get extends CI_Controller {
         header("Access-Control-Allow-Credentials: true");
         header("Access-Control-Allow-Methods: PUT, GET, POST, DELETE, OPTIONS");
         header("Access-Control-Allow-Headers: Origin, Content-Type, Authorization, Accept, X-Requested-With, x-xsrf-token, X-CSRF-Token, token");
+        header("Access-Control-Max-Age: 86400");
         header("Content-Type: application/json; charset=utf-8");
 
         if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
