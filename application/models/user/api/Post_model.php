@@ -11,6 +11,7 @@ class Post_model extends CI_Model {
         $this->today = date('Y-m-d');
         $this->todayy = date('Y/m/d');
         $this->time = date('H:i');
+        $this->load->model('Schedule_model', 'schedule');
     }
 
     public function signin($postjson) {
@@ -63,34 +64,35 @@ class Post_model extends CI_Model {
             $result = $this->db->query($query)->result_array();
 
             foreach ($result as $row) {
+                $jadwal_hari = $this->schedule->resolve_jadwal_harian($row['pid'], $this->today);
+                $pola_berlaku = (isset($row['mulai_berlaku_tanggal']) && $this->today >= $row['mulai_berlaku_tanggal']);
 
-                if (isset($row['mulai_berlaku_tanggal'])) {
-                    if ($this->today >= $row['mulai_berlaku_tanggal']) {
+                if ($pola_berlaku || $jadwal_hari['is_kalender_libur'] || $jadwal_hari['is_jam_khusus']) {
+                    $st = $jadwal_hari['is_libur'] ? 'l' : 'ts';
 
-                        $tgl1 = strtotime($row['mulai_berlaku_tanggal']); 
-                        $tgl2 = strtotime($this->today); 
+                    $existing_row = $this->db->query(
+                        "SELECT absen_id, is_status, jam_masuk, is_request FROM tx_absensi WHERE tanggal_absen = ? AND pegawai_id = ? LIMIT 1",
+                        [$this->today, $row['pid']]
+                    )->row_array();
 
-                        $jarak = $tgl2 - $tgl1;
-                        $hari = $jarak / 60 / 60 / 24;
-                        $checkJumlahPola = checkJumlahPola($row['pola_kerja_id'],$hari+($row['dari_hari_ke']));
-                        $q = $this->db->query("SELECT a.*, b.toleransi_terlambat FROM m_pola_kerja_det a 
-                            JOIN m_pola_kerja b ON a.pola_kerja_id=b.pola_kerja_id 
-                            WHERE a.pola_kerja_id='$row[pola_kerja_id]' AND a.is_day='$checkJumlahPola'")->row_array();
-
-                        if (isset($q['is_work']) && $q['is_work']=='n') { $st = 'l'; }else{ $st = 'ts'; }
-
-                        $q2 = $this->db->query("SELECT * FROM tx_absensi WHERE tanggal_absen='$this->today' AND pegawai_id='$row[pid]'")->num_rows();
-                        if ($q2==0) {
-                            $datains = [
-                                'tanggal_absen'       => $this->today,
-                                'pegawai_id'          => $row['pid'],
-                                'j_masuk'             => $q['jam_masuk'],
-                                'j_pulang'            => $q['jam_pulang'],
-                                'j_toleransi'         => $q['toleransi_terlambat'],
-                                'is_status'           => $st
-                            ];
-                            $this->db->insert('tx_absensi', $datains);
-                        }
+                    if (!$existing_row) {
+                        $datains = [
+                            'tanggal_absen' => $this->today,
+                            'pegawai_id'    => $row['pid'],
+                            'j_masuk'       => $jadwal_hari['jam_masuk_hm'],
+                            'j_pulang'      => $jadwal_hari['jam_pulang_hm'],
+                            'j_toleransi'   => $jadwal_hari['toleransi_pola_menit'],
+                            'is_status'     => $st
+                        ];
+                        $this->db->insert('tx_absensi', $datains);
+                    } elseif (empty($existing_row['jam_masuk']) && (int)$existing_row['is_request'] === 0 && in_array(strtolower((string)$existing_row['is_status']), ['ts', 'l', ''], true)) {
+                        // Sinkronkan status & jam kerja bila admin memperbarui Kalender Libur / Jam Khusus
+                        $this->db->where('absen_id', $existing_row['absen_id'])->update('tx_absensi', [
+                            'j_masuk'     => $jadwal_hari['jam_masuk_hm'],
+                            'j_pulang'    => $jadwal_hari['jam_pulang_hm'],
+                            'j_toleransi' => $jadwal_hari['toleransi_pola_menit'],
+                            'is_status'   => $st
+                        ]);
                     }
                 }
             }
@@ -150,13 +152,16 @@ class Post_model extends CI_Model {
 
                 if(isset($res2['tipe_request'])) $result['is_status'] = $res2['tipe_request'];
 
+                $jadwal_today = $this->schedule->resolve_jadwal_harian($postjson['id'], $this->today);
                 if($result['is_status']=='' || $result['is_status']=='ts'){
-                  $txt_swork = 'Hari Kerja';
+                  $txt_swork = !empty($jadwal_today['is_jam_khusus'])
+                    ? 'Jam Khusus (' . $jadwal_today['jam_masuk_hm'] . '-' . $jadwal_today['jam_pulang_hm'] . ')'
+                    : 'Hari Kerja';
                 }else if($result['is_status']=='th'){
                   $txt_swork = 'Tidak Hadir';
                 }else if($result['is_status']=='l'){
-                  $txt_swork = 'Libur Hari Ini';
-                  $txt_lblabsen = 'Status kamu sedang '.$txt_swork.', tapi jika kamu masuk kerja silahkan melakukan absen.';
+                  $txt_swork = !empty($jadwal_today['keterangan']) ? 'Libur (' . $jadwal_today['keterangan'] . ')' : 'Libur Hari Ini';
+                  $txt_lblabsen = 'Status hari ini '.$txt_swork.' (tidak wajib presensi). Jika masuk bekerja silakan melakukan absen.';
                 }else if($result['is_status']=='hhk'){
                   $txt_swork = 'Masuk Kerja';
                 }else if($result['is_status']=='hbhk'){
@@ -334,10 +339,14 @@ class Post_model extends CI_Model {
                         $absenfoto = '';
                     }
 
+                    $jadwal_ci = $this->schedule->resolve_jadwal_harian($postjson['id'], $this->today);
                     $data = [
                         'tanggal_absen'       => $this->today,
                         'pegawai_id'          => $postjson['id'],
-                        'is_status'           => 'hhk',
+                        'j_masuk'             => $jadwal_ci['jam_masuk_hm'],
+                        'j_pulang'            => $jadwal_ci['jam_pulang_hm'],
+                        'j_toleransi'         => $jadwal_ci['toleransi_pola_menit'],
+                        'is_status'           => $jadwal_ci['is_libur'] ? 'hbhk' : 'hhk',
                         'foto_absen_masuk'    => $absenfoto,
                         'latitude_masuk'      => $postjson['latitude'],
                         'longitude_masuk'     => $postjson['longitude'],

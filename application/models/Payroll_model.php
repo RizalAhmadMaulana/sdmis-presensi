@@ -11,6 +11,7 @@ class Payroll_model extends CI_Model {
     public function __construct() {
         parent::__construct();
         $this->load->database();
+        $this->load->model('Schedule_model', 'schedule');
     }
 
     // =========================================================================
@@ -22,25 +23,32 @@ class Payroll_model extends CI_Model {
      * @return array
      */
     public function get_setting_global() {
+        $this->schedule->ensure_schedule_schema();
         $query = $this->db->query("SELECT * FROM m_gaji_setting_global WHERE setting_id = 1")->row_array();
+        $defaults = [
+            'setting_id'               => 1,
+            'jam_masuk_standar'        => '06:45:00',
+            'toleransi_menit'          => 3,
+            'jam_masuk_super_early'    => '06:30:00',
+            'max_toleransi_telat'      => 3,
+            'nominal_bonus_tier1'      => 50000.00,
+            'nominal_bonus_tier2'      => 50000.00,
+            'alfa_kebijakan'           => 'gugur_semua',
+            'potongan_alfa_harian'     => 0.00,
+            'telat_kebijakan'          => 'gugur_bonus',
+            'mode_potongan_telat'      => 'melebihi_batas',
+            'potongan_telat_nominal'   => 0.00,
+            'tarif_makan_lama'         => 5000.00,
+            'tarif_makan_baru'         => 2500.00,
+            'tarif_masa_kerja_tahunan' => 15000.00,
+            'nominal_wali_kelas'       => 25000.00,
+            'rekening_debit_yayasan'   => '219701000399305',
+            'bank_sumber_yayasan'      => 'BRI'
+        ];
         if (!$query) {
-            // Default fallback jika tabel baru dibuat atau belum di-seed
-            return [
-                'setting_id'               => 1,
-                'jam_masuk_standar'        => '06:45:00',
-                'toleransi_menit'          => 3,
-                'jam_masuk_super_early'    => '06:30:00',
-                'max_toleransi_telat'      => 3,
-                'nominal_bonus_tier1'      => 50000.00,
-                'nominal_bonus_tier2'      => 50000.00,
-                'tarif_makan_lama'         => 5000.00,
-                'tarif_makan_baru'         => 2500.00,
-                'tarif_masa_kerja_tahunan' => 15000.00,
-                'nominal_wali_kelas'       => 25000.00,
-                'rekening_debit_yayasan'   => '219701000399305',
-                'bank_sumber_yayasan'      => 'BRI'
-            ];
+            return $defaults;
         }
+        $query = array_merge($defaults, $query);
 
         // Auto-fix jika ada nilai nominal yang terpotong akibat pemisah ribuan sebelumnya
         $need_fix = false;
@@ -76,139 +84,104 @@ class Payroll_model extends CI_Model {
     }
 
     /**
-     * Mengambil daftar tanggal hari khusus (waiver pulang awal)
+     * Mengambil daftar tanggal hari khusus (kompatibilitas lama untuk tanggal bebas pulang awal)
      * @param string|null $tgl_awal
      * @param string|null $tgl_akhir
      * @return array List tanggal Y-m-d
      */
     public function get_hari_khusus_dates($tgl_awal = null, $tgl_akhir = null) {
-        $this->db->select('tanggal');
-        $this->db->from('m_gaji_hari_khusus');
-        $this->db->where('boleh_pulang_awal', 'y');
-        if ($tgl_awal && $tgl_akhir) {
-            $this->db->where('tanggal >=', $tgl_awal);
-            $this->db->where('tanggal <=', $tgl_akhir);
-        }
-        $res = $this->db->get()->result_array();
+        $all = $this->schedule->get_all_kalender_rules();
         $dates = [];
-        foreach ($res as $r) {
-            $dates[] = $r['tanggal'];
+        foreach ($all as $r) {
+            if ($r['boleh_pulang_awal'] !== 'y' && $r['jenis_aturan'] !== 'libur') {
+                continue;
+            }
+            $s = $r['tanggal'];
+            $e = !empty($r['tanggal_selesai']) ? $r['tanggal_selesai'] : $s;
+            for ($ts = strtotime($s); $ts <= strtotime($e); $ts += 86400) {
+                $d = date('Y-m-d', $ts);
+                if ($tgl_awal && $tgl_akhir && ($d < $tgl_awal || $d > $tgl_akhir)) {
+                    continue;
+                }
+                $dates[] = $d;
+            }
         }
-        return $dates;
+        return array_values(array_unique($dates));
     }
 
     // =========================================================================
-    // 2. CORE ENGINE: KALKULASI PRESENSI BIOMETRIK 2-TIER
+    // 2. CORE ENGINE: KALKULASI PRESENSI BIOMETRIK 2-TIER & SANKSI DINAMIS
     // =========================================================================
 
     /**
-     * Menghitung kehadiran fisik, keterlambatan Tier 1 (06.48), kedatangan Tier 2 (06.30),
-     * serta status pemberian bonus presensi per pegawai dalam rentang periode.
-     * 
+     * Menghitung kehadiran fisik, alfa/bolos, keterlambatan dinamis (Tier 1 & Tier 2),
+     * pulang cepat, bonus presensi, dan potongan kedisiplinan dalam rentang periode.
+     *
      * @param int $pegawai_id
      * @param string $tgl_awal Format: Y-m-d
      * @param string $tgl_akhir Format: Y-m-d
-     * @return array Rincian presensi & bonus
+     * @return array Rincian presensi, bonus & sanksi
      */
     public function hitung_presensi_pegawai($pegawai_id, $tgl_awal, $tgl_akhir) {
+        $this->schedule->ensure_schedule_schema();
         $setting = $this->get_setting_global();
 
-        // 1. Batas Waktu Tier 1: Jam masuk standar (06.45) + toleransi (3 menit) = 06:48:00
-        $jam_standar = !empty($setting['jam_masuk_standar']) ? $setting['jam_masuk_standar'] : '06:45:00';
-        $toleransi_menit = isset($setting['toleransi_menit']) ? (int)$setting['toleransi_menit'] : 3;
-        $timestamp_batas_tier1 = strtotime($jam_standar) + ($toleransi_menit * 60);
-        $jam_batas_tier1 = date('H:i:s', $timestamp_batas_tier1); // Default: 06:48:00
+        $max_telat              = isset($setting['max_toleransi_telat']) ? (int)$setting['max_toleransi_telat'] : 3;
+        $alfa_kebijakan         = !empty($setting['alfa_kebijakan']) ? $setting['alfa_kebijakan'] : 'gugur_semua';
+        $potongan_alfa_harian   = isset($setting['potongan_alfa_harian']) ? (float)$setting['potongan_alfa_harian'] : 0.00;
+        $telat_kebijakan        = !empty($setting['telat_kebijakan']) ? $setting['telat_kebijakan'] : 'gugur_bonus';
+        $mode_potongan_telat    = !empty($setting['mode_potongan_telat']) ? $setting['mode_potongan_telat'] : 'melebihi_batas';
+        $potongan_telat_nominal = isset($setting['potongan_telat_nominal']) ? (float)$setting['potongan_telat_nominal'] : 0.00;
 
-        // 2. Batas Waktu Tier 2: Jam hadir pagi super early = 06:30:00
-        $jam_batas_tier2 = !empty($setting['jam_masuk_super_early']) ? $setting['jam_masuk_super_early'] : '06:30:00';
+        // Data pegawai (mulai kerja)
+        $emp_row = $this->db->query("SELECT tanggal_mulai_kerja FROM m_pegawai WHERE pegawai_id = ?", [(int)$pegawai_id])->row_array();
+        $tgl_mulai_kerja = ($emp_row && !empty($emp_row['tanggal_mulai_kerja']) && $emp_row['tanggal_mulai_kerja'] !== '0000-00-00')
+            ? $emp_row['tanggal_mulai_kerja']
+            : null;
 
-        // 3. Maksimal Toleransi Keterlambatan per Bulan
-        $max_telat = isset($setting['max_toleransi_telat']) ? (int)$setting['max_toleransi_telat'] : 3;
+        // Preload seluruh absensi, izin resmi disetujui, dan shift dalam rentang periode
+        $absensi_rows = $this->db->query(
+            "SELECT * FROM tx_absensi WHERE pegawai_id = ? AND tanggal_absen BETWEEN ? AND ? ORDER BY tanggal_absen ASC",
+            [(int)$pegawai_id, $tgl_awal, $tgl_akhir]
+        )->result_array();
+        $absen_by_date = [];
+        foreach ($absensi_rows as $ab) {
+            $absen_by_date[$ab['tanggal_absen']] = $ab;
+        }
 
-        // 4. Daftar Hari Khusus (Waiver Pulang Awal)
-        $hari_khusus = $this->get_hari_khusus_dates($tgl_awal, $tgl_akhir);
-
-        // 5. Query Seluruh Absensi Pegawai dalam Rentang Periode
-        $sql = "SELECT * FROM tx_absensi 
-                WHERE pegawai_id = ? 
-                  AND tanggal_absen BETWEEN ? AND ?
-                ORDER BY tanggal_absen ASC";
-        $riwayat_absen = $this->db->query($sql, [$pegawai_id, $tgl_awal, $tgl_akhir])->result_array();
-
-        // Variabel Penghitung Kehadiran
-        $hari_hadir = 0;
-        $telat_tier1_count = 0;       // Keterlambatan Datang > 06.48
-        $pulang_cepat_count = 0;      // Pulang Awal di Luar Hari Khusus
-        $datang_lewat_0630_count = 0; // Datang Lewat > 06.30 (Untuk Tier 2)
-        $detail_log = [];
-
-        foreach ($riwayat_absen as $ab) {
-            // Di database SDMIS, hadir riil tersimpan sebagai 'hhk' (Hadir Hari Kerja),
-            // 'hbhk' (Hadir Bukan Hari Kerja), 'tl' (Tugas Luar), atau 'h' (legacy)
-            $is_hadir = in_array(strtolower(trim((string)$ab['is_status'])), ['h', 'hhk', 'hbhk', 'tl'], true);
-            $tgl = $ab['tanggal_absen'];
-
-            if ($is_hadir) {
-                $hari_hadir++;
-                $jam_masuk = !empty($ab['jam_masuk']) ? date('H:i:s', strtotime($ab['jam_masuk'])) : null;
-                $jam_keluar = !empty($ab['jam_keluar']) ? date('H:i:s', strtotime($ab['jam_keluar'])) : null;
-                $j_pulang_jadwal = !empty($ab['j_pulang']) ? date('H:i:s', strtotime($ab['j_pulang'])) : '14:00:00';
-
-                $is_telat_tier1 = false;
-                $is_lewat_0630 = false;
-                $is_pulang_cepat = false;
-
-                // Evaluasi Jam Masuk
-                if ($jam_masuk) {
-                    // Evaluasi Tier 1 (> 06:48:00)
-                    if ($jam_masuk > $jam_batas_tier1) {
-                        $telat_tier1_count++;
-                        $is_telat_tier1 = true;
-                    }
-                    // Evaluasi Tier 2 (> 06:30:00)
-                    if ($jam_masuk > $jam_batas_tier2) {
-                        $datang_lewat_0630_count++;
-                        $is_lewat_0630 = true;
-                    }
-                }
-
-                // Evaluasi Jam Pulang (Hanya jika bukan Hari Khusus)
-                $is_hari_khusus = in_array($tgl, $hari_khusus);
-                if (!$is_hari_khusus && $jam_keluar && $j_pulang_jadwal) {
-                    if ($jam_keluar < $j_pulang_jadwal) {
-                        $pulang_cepat_count++;
-                        $is_pulang_cepat = true;
-                    }
-                }
-
-                // Simpan catatan evaluasi harian
-                if ($is_telat_tier1 || $is_lewat_0630 || $is_pulang_cepat) {
-                    $detail_log[] = [
-                        'tanggal'        => $tgl,
-                        'jam_masuk'      => $jam_masuk,
-                        'jam_keluar'     => $jam_keluar,
-                        'is_telat_tier1' => $is_telat_tier1,
-                        'is_lewat_0630'  => $is_lewat_0630,
-                        'is_pulang_cepat'=> $is_pulang_cepat,
-                        'hari_khusus'    => $is_hari_khusus
-                    ];
-                }
+        $izin_rows = $this->db->query(
+            "SELECT a.* FROM tx_request_izin a
+             JOIN tx_request_izin_pegawai b ON a.request_izin_id = b.request_izin_id
+             WHERE b.pegawai_id = ? AND a.is_status = 1
+               AND a.tanggal_request <= ?
+               AND COALESCE(NULLIF(a.tanggal_request_end, ''), a.tanggal_request) >= ?",
+            [(int)$pegawai_id, $tgl_akhir, $tgl_awal]
+        )->result_array();
+        $izin_by_date = [];
+        foreach ($izin_rows as $iz) {
+            $iz_start = max($tgl_awal, $iz['tanggal_request']);
+            $iz_end_raw = !empty($iz['tanggal_request_end']) ? $iz['tanggal_request_end'] : $iz['tanggal_request'];
+            $iz_end = min($tgl_akhir, $iz_end_raw);
+            for ($ts_i = strtotime($iz_start); $ts_i <= strtotime($iz_end); $ts_i += 86400) {
+                $izin_by_date[date('Y-m-d', $ts_i)] = $iz;
             }
         }
 
-        // 6. Cek Perizinan Resmi & Sakit Surat Dokter (tx_request_izin)
-        $sql_izin = "SELECT a.* FROM tx_request_izin a 
-                     JOIN tx_request_izin_pegawai b ON a.request_izin_id = b.request_izin_id 
-                     WHERE b.pegawai_id = ? 
-                       AND a.is_status = 1 
-                       AND a.tanggal_request BETWEEN ? AND ?";
-        $daftar_izin = $this->db->query($sql_izin, [$pegawai_id, $tgl_awal, $tgl_akhir])->result_array();
+        $shift_rows = $this->db->query(
+            "SELECT tanggal_shift, shift_jam_mulai, shift_jam_selesai FROM tx_shift WHERE pegawai_id = ? AND tanggal_shift BETWEEN ? AND ?",
+            [(int)$pegawai_id, $tgl_awal, $tgl_akhir]
+        )->result_array();
+        $shift_by_date = [];
+        foreach ($shift_rows as $sh) {
+            $shift_by_date[$sh['tanggal_shift']] = $sh;
+        }
 
+        // Hitung statistik izin terpisah (informatif)
         $jumlah_izin_sakit = 0;
         $jumlah_izin_darurat = 0;
-        foreach ($daftar_izin as $iz) {
+        foreach ($izin_by_date as $iz) {
             $tipe_req = strtolower(trim((string)$iz['tipe_request']));
-            $ket_req = strtolower(trim((string)$iz['keterangan']));
+            $ket_req  = strtolower(trim((string)$iz['keterangan']));
             if (in_array($tipe_req, ['s', 'sakit'], true)) {
                 $jumlah_izin_sakit++;
             } else if (in_array($tipe_req, ['i', 'izin'], true) && (strpos($ket_req, 'takziah') !== false || strpos($ket_req, 'keluarga') !== false)) {
@@ -216,26 +189,154 @@ class Payroll_model extends CI_Model {
             }
         }
 
-        // 7. Pengambilan Keputusan Bonus Presensi:
-        // Total Pelanggaran Tier 1 = Telat > 06.48 + Pulang Cepat (di luar hari khusus)
-        $total_pelanggaran_tier1 = $telat_tier1_count + $pulang_cepat_count;
+        $hari_hadir = 0;
+        $hari_wajib_kerja = 0;
+        $hari_alfa_count = 0;
+        $telat_tier1_count = 0;
+        $pulang_cepat_count = 0;
+        $datang_lewat_0630_count = 0;
+        $detail_log = [];
 
-        // A. Evaluasi Tier 1 (Bonus Hadir Tepat Waktu Standar - Rp 50.000)
-        // Syarat: Pelanggaran Tier 1 <= 3 kali dalam 1 bulan
-        $lolos_tier1 = ($total_pelanggaran_tier1 <= $max_telat && $hari_hadir > 0);
+        $today = date('Y-m-d');
+        $ts_start = strtotime($tgl_awal);
+        $ts_end   = strtotime($tgl_akhir);
+
+        for ($ts = $ts_start; $ts <= $ts_end; $ts += 86400) {
+            $tgl = date('Y-m-d', $ts);
+
+            // Abaikan tanggal sebelum mulai bekerja atau tanggal di masa depan
+            if ($tgl_mulai_kerja && $tgl < $tgl_mulai_kerja) {
+                continue;
+            }
+
+            $ab    = isset($absen_by_date[$tgl]) ? $absen_by_date[$tgl] : null;
+            $izin  = isset($izin_by_date[$tgl]) ? $izin_by_date[$tgl] : null;
+            $shift = isset($shift_by_date[$tgl]) ? $shift_by_date[$tgl] : [];
+            $jadwal = $this->schedule->resolve_jadwal_harian($pegawai_id, $tgl, $shift);
+
+            $status_ab = $ab ? strtolower(trim((string)$ab['is_status'])) : '';
+            $is_hadir = in_array($status_ab, ['h', 'hhk', 'hbhk', 'tl'], true);
+
+            if ($is_hadir) {
+                $hari_hadir++;
+                if ($jadwal['is_wajib_masuk']) {
+                    $hari_wajib_kerja++;
+                }
+
+                // Evaluasi keterlambatan & pulang cepat HANYA pada hari wajib kerja (bukan di hari libur/tanggal merah)
+                if ($jadwal['is_wajib_masuk']) {
+                    $jam_masuk  = !empty($ab['jam_masuk']) ? date('H:i:s', strtotime($ab['jam_masuk'])) : null;
+                    $jam_keluar = !empty($ab['jam_keluar']) ? date('H:i:s', strtotime($ab['jam_keluar'])) : null;
+
+                    $j_pulang_jadwal = $jadwal['is_jam_khusus']
+                        ? $jadwal['jam_pulang_jadwal']
+                        : (!empty($ab['j_pulang']) ? date('H:i:s', strtotime($ab['j_pulang'])) : $jadwal['jam_pulang_jadwal']);
+
+                    $is_telat_tier1 = false;
+                    $is_lewat_tier2 = false;
+                    $is_pulang_cepat = false;
+
+                    if ($jam_masuk) {
+                        if ($jam_masuk > $jadwal['jam_batas_tier1']) {
+                            $telat_tier1_count++;
+                            $is_telat_tier1 = true;
+                        }
+                        if ($jam_masuk > $jadwal['jam_super_early_tier2']) {
+                            $datang_lewat_0630_count++;
+                            $is_lewat_tier2 = true;
+                        }
+                    }
+
+                    if (!$jadwal['bebas_pulang_awal'] && $jam_keluar && $j_pulang_jadwal) {
+                        if ($jam_keluar < $j_pulang_jadwal) {
+                            $pulang_cepat_count++;
+                            $is_pulang_cepat = true;
+                        }
+                    }
+
+                    if ($is_telat_tier1 || $is_lewat_tier2 || $is_pulang_cepat) {
+                        $detail_log[] = [
+                            'tanggal'         => $tgl,
+                            'jenis_hari'      => $jadwal['jenis_hari'],
+                            'jam_masuk'       => $jam_masuk,
+                            'jam_keluar'      => $jam_keluar,
+                            'is_telat_tier1'  => $is_telat_tier1,
+                            'is_lewat_0630'   => $is_lewat_tier2,
+                            'is_pulang_cepat' => $is_pulang_cepat,
+                            'is_alfa'         => false,
+                            'hari_khusus'     => $jadwal['bebas_pulang_awal'] || $jadwal['is_jam_khusus']
+                        ];
+                    }
+                }
+            } else {
+                // Tidak hadir fisik: cek apakah libur, izin resmi, atau alfa/bolos
+                if ($jadwal['is_wajib_masuk'] && $tgl <= $today) {
+                    $hari_wajib_kerja++;
+                    $is_izin_resmi = ($izin !== null) || in_array($status_ab, ['s', 'i', 'c', 'cb', 'ct', 'csh', 'tl'], true);
+                    $is_marked_libur = ($status_ab === 'l');
+
+                    if (!$is_izin_resmi && !$is_marked_libur) {
+                        // Hari lampau tanpa presensi (atau hari ini ditandai TH oleh admin) -> Alfa / Bolos
+                        if ($tgl < $today || $status_ab === 'th') {
+                            $hari_alfa_count++;
+                            $detail_log[] = [
+                                'tanggal'         => $tgl,
+                                'jenis_hari'      => $jadwal['jenis_hari'],
+                                'jam_masuk'       => null,
+                                'jam_keluar'      => null,
+                                'is_telat_tier1'  => false,
+                                'is_lewat_0630'   => false,
+                                'is_pulang_cepat' => false,
+                                'is_alfa'         => true,
+                                'hari_khusus'     => $jadwal['is_jam_khusus']
+                            ];
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Evaluasi Bonus Presensi & Sanksi Dinamis
+        $pelanggaran_telat_dan_pulang = $telat_tier1_count + $pulang_cepat_count;
+        $total_pelanggaran_tier1 = $pelanggaran_telat_dan_pulang + ($alfa_kebijakan === 'hitung_pelanggaran' ? $hari_alfa_count : 0);
+        $total_pelanggaran_tier2 = $datang_lewat_0630_count + ($alfa_kebijakan === 'hitung_pelanggaran' ? $hari_alfa_count : 0);
+
+        $lolos_tier1 = ($hari_hadir > 0);
+        if ($alfa_kebijakan === 'gugur_semua' && $hari_alfa_count > 0) {
+            $lolos_tier1 = false;
+        }
+        if ($telat_kebijakan === 'gugur_bonus' && $total_pelanggaran_tier1 > $max_telat) {
+            $lolos_tier1 = false;
+        } elseif ($alfa_kebijakan === 'hitung_pelanggaran' && $total_pelanggaran_tier1 > $max_telat) {
+            $lolos_tier1 = false;
+        }
         $nominal_bonus_tier1 = $lolos_tier1 ? (float)$setting['nominal_bonus_tier1'] : 0.00;
 
-        // B. Evaluasi Tier 2 (Bonus Hadir Pagi Super Early - Tambahan Rp 50.000)
-        // Syarat: Datang > 06.30 tidak lebih dari 3 kali dalam 1 bulan DAN lolos Tier 1
-        $lolos_tier2 = ($lolos_tier1 && $datang_lewat_0630_count <= $max_telat);
+        $lolos_tier2 = $lolos_tier1;
+        if ($telat_kebijakan === 'gugur_bonus' && $total_pelanggaran_tier2 > $max_telat) {
+            $lolos_tier2 = false;
+        } elseif ($alfa_kebijakan === 'hitung_pelanggaran' && $total_pelanggaran_tier2 > $max_telat) {
+            $lolos_tier2 = false;
+        }
         $nominal_bonus_tier2 = $lolos_tier2 ? (float)$setting['nominal_bonus_tier2'] : 0.00;
 
-        // Total Bonus Presensi
         $total_bonus_presensi = $nominal_bonus_tier1 + $nominal_bonus_tier2;
+
+        // 8. Hitung Potongan Sanksi Dinamis (Alfa & Telat)
+        $potongan_alfa = $hari_alfa_count * max(0.00, $potongan_alfa_harian);
+        if ($mode_potongan_telat === 'semua_kejadian') {
+            $kejadian_denda_telat = $pelanggaran_telat_dan_pulang;
+        } else {
+            $kejadian_denda_telat = max(0, $pelanggaran_telat_dan_pulang - $max_telat);
+        }
+        $potongan_telat = $kejadian_denda_telat * max(0.00, $potongan_telat_nominal);
+        $potongan_kedisiplinan = $potongan_alfa + $potongan_telat;
 
         return [
             'pegawai_id'              => $pegawai_id,
             'hari_hadir'              => $hari_hadir,
+            'hari_wajib_kerja'        => $hari_wajib_kerja,
+            'hari_alfa_count'         => $hari_alfa_count,
             'telat_tier1_count'       => $telat_tier1_count,
             'pulang_cepat_count'      => $pulang_cepat_count,
             'total_pelanggaran_tier1' => $total_pelanggaran_tier1,
@@ -245,6 +346,9 @@ class Payroll_model extends CI_Model {
             'lolos_tier2'             => $lolos_tier2,
             'nominal_bonus_tier2'     => $nominal_bonus_tier2,
             'total_bonus_presensi'    => $total_bonus_presensi,
+            'potongan_alfa'           => $potongan_alfa,
+            'potongan_telat'          => $potongan_telat,
+            'potongan_kedisiplinan'   => $potongan_kedisiplinan,
             'jumlah_izin_sakit'       => $jumlah_izin_sakit,
             'jumlah_izin_darurat'     => $jumlah_izin_darurat,
             'detail_log'              => $detail_log
@@ -485,12 +589,13 @@ class Payroll_model extends CI_Model {
         $tunj_struktural = isset($pegawai['nominal_tunj_struktural']) ? (float)$pegawai['nominal_tunj_struktural'] : 0.00;
         $tunj_khusus_tetap = isset($pegawai['tunj_khusus_tetap']) ? (float)$pegawai['tunj_khusus_tetap'] : 0.00;
 
-        // 6. Kalkulasi Presensi Biometrik 2-Tier
+        // 6. Kalkulasi Presensi Biometrik 2-Tier & Sanksi Kedisiplinan Dinamis
         $data_presensi = $this->hitung_presensi_pegawai($pegawai_id, $tgl_awal, $tgl_akhir);
         $hari_hadir = $data_presensi['hari_hadir'];
         $bonus_tier1 = $data_presensi['nominal_bonus_tier1'];
         $bonus_tier2 = $data_presensi['nominal_bonus_tier2'];
         $total_tunj_presensi = $data_presensi['total_bonus_presensi'];
+        $potongan_kedisiplinan = isset($data_presensi['potongan_kedisiplinan']) ? (float)$data_presensi['potongan_kedisiplinan'] : 0.00;
 
         // 7. Kalkulasi Tunjangan Makan
         $tunj_makan = $this->hitung_tunjangan_makan($hari_hadir, $tahun_kerja);
@@ -544,9 +649,9 @@ class Payroll_model extends CI_Model {
                                    $talangan_operasional;
 
         // 11. Kalkulasi Total Potongan
-        $total_potongan = $potongan_kasbon + $potongan_talangan + $potongan_lainnya;
+        $total_potongan = $potongan_kasbon + $potongan_talangan + $potongan_lainnya + $potongan_kedisiplinan;
 
-        // 12. Take Home Pay (THP) Bersih
+        // 12. Take Home Pay (THP) Bersih (pastikan tidak negatif ekstrem kecuali kasbon riil)
         $take_home_pay = $total_penghasilan_kotor - $total_potongan;
 
         return [
@@ -561,9 +666,12 @@ class Payroll_model extends CI_Model {
             'tunj_wali_kelas'         => $tunj_wali_kelas,
             'tunj_struktural'         => $tunj_struktural,
             'hari_hadir_presensi'     => $hari_hadir,
+            'hari_wajib_kerja'        => $data_presensi['hari_wajib_kerja'],
+            'hari_alfa_count'         => $data_presensi['hari_alfa_count'],
             'tunj_makan'              => $tunj_makan,
             'telat_tier1_count'       => $data_presensi['telat_tier1_count'],
             'datang_lewat_0630_count' => $data_presensi['datang_lewat_0630_count'],
+            'pulang_cepat_count'      => $data_presensi['pulang_cepat_count'],
             'bonus_presensi_tier1'    => $bonus_tier1,
             'bonus_presensi_tier2'    => $bonus_tier2,
             'total_tunj_presensi'     => $total_tunj_presensi,
@@ -577,6 +685,7 @@ class Payroll_model extends CI_Model {
             'potongan_kasbon'         => $potongan_kasbon,
             'potongan_talangan'       => $potongan_talangan,
             'potongan_lainnya'        => $potongan_lainnya,
+            'potongan_kedisiplinan'   => $potongan_kedisiplinan,
             'total_potongan'          => $total_potongan,
             'take_home_pay'           => $take_home_pay,
             'rekening'                => [
@@ -630,9 +739,12 @@ class Payroll_model extends CI_Model {
                     'tunj_wali_kelas'         => $res['tunj_wali_kelas'],
                     'tunj_struktural'         => $res['tunj_struktural'],
                     'hari_hadir_presensi'     => $res['hari_hadir_presensi'],
+                    'hari_wajib_kerja'        => $res['hari_wajib_kerja'],
+                    'hari_alfa_count'         => $res['hari_alfa_count'],
                     'tunj_makan'              => $res['tunj_makan'],
                     'telat_tier1_count'       => $res['telat_tier1_count'],
                     'datang_lewat_0630_count' => $res['datang_lewat_0630_count'],
+                    'pulang_cepat_count'      => $res['pulang_cepat_count'],
                     'bonus_presensi_tier1'    => $res['bonus_presensi_tier1'],
                     'bonus_presensi_tier2'    => $res['bonus_presensi_tier2'],
                     'total_tunj_presensi'     => $res['total_tunj_presensi'],
@@ -646,6 +758,7 @@ class Payroll_model extends CI_Model {
                     'potongan_kasbon'         => $res['potongan_kasbon'],
                     'potongan_talangan'       => $res['potongan_talangan'],
                     'potongan_lainnya'        => $res['potongan_lainnya'],
+                    'potongan_kedisiplinan'   => $res['potongan_kedisiplinan'],
                     'total_potongan'          => $res['total_potongan'],
                     'take_home_pay'           => $res['take_home_pay']
                 ];
@@ -744,36 +857,105 @@ class Payroll_model extends CI_Model {
      * @return bool
      */
     public function update_setting_global($data) {
+        $this->schedule->ensure_schedule_schema();
         $check = $this->db->get_where('m_gaji_setting_global', ['setting_id' => 1])->num_rows();
         if ($check > 0) {
             $this->db->where('setting_id', 1);
-            return $this->db->update('m_gaji_setting_global', $data);
+            $res = $this->db->update('m_gaji_setting_global', $data);
         } else {
             $data['setting_id'] = 1;
-            return $this->db->insert('m_gaji_setting_global', $data);
+            $res = $this->db->insert('m_gaji_setting_global', $data);
         }
+        $this->schedule->clear_cache();
+        return $res;
     }
 
     /**
-     * Mengambil seluruh data kalender hari khusus
+     * Mengambil seluruh data kalender libur & hari khusus lengkap dengan scope pola
      * @return array
      */
     public function get_all_hari_khusus() {
-        return $this->db->order_by('tanggal', 'DESC')->get('m_gaji_hari_khusus')->result_array();
+        return $this->schedule->get_all_kalender_rules();
     }
 
     /**
-     * Menambahkan agenda hari khusus pulang cepat
+     * Mengecek bentrok rentang tanggal & cakupan pola sebelum menyimpan aturan kalender.
+     */
+    private function _check_kalender_conflict($tgl_mulai, $tgl_selesai, $berlaku_untuk, $target_pola_ids, $exclude_id = null) {
+        $existing = $this->schedule->get_all_kalender_rules();
+        $polas_map = $this->schedule->get_all_pola_kerja();
+        $new_pola_arr = is_array($target_pola_ids) ? array_map('intval', $target_pola_ids) : [];
+
+        foreach ($existing as $row) {
+            if ($exclude_id !== null && (int)$row['id'] === (int)$exclude_id) {
+                continue;
+            }
+            $r_start = $row['tanggal'];
+            $r_end   = !empty($row['tanggal_selesai']) ? $row['tanggal_selesai'] : $r_start;
+            // Cek irisan rentang tanggal
+            if ($tgl_mulai <= $r_end && $tgl_selesai >= $r_start) {
+                $r_scope = isset($row['berlaku_untuk']) ? $row['berlaku_untuk'] : 'semua';
+                $scope_overlap = false;
+                if ($berlaku_untuk === 'semua' && $r_scope === 'semua') {
+                    $scope_overlap = true;
+                } elseif ($berlaku_untuk === 'pola_tertentu' && $r_scope === 'pola_tertentu') {
+                    $intersect = array_intersect($new_pola_arr, $row['target_pola_array']);
+                    if (!empty($intersect)) {
+                        $scope_overlap = true;
+                    }
+                }
+                // Catatan: aturan khusus pola spesifik + aturan global 'semua' boleh hidup berdampingan (spesifik menang untuk pola tsb)
+                if ($scope_overlap) {
+                    $ket_lbl = htmlspecialchars($row['keterangan']);
+                    return 'Rentang tanggal bersinggungan dengan agenda "' . $ket_lbl . '" (' . date('d/m/Y', strtotime($r_start)) . ($r_end !== $r_start ? ' - ' . date('d/m/Y', strtotime($r_end)) : '') . ') untuk cakupan pola yang sama.';
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Menormalkan payload kalender (menerima array maupun JSON string untuk target_pola_ids)
      * @param array $data
-     * @return bool|string True jika sukses, string pesan error jika tanggal duplikat
+     * @return array [$data, $tgl_mulai, $tgl_selesai, $scope, $pola_ids]
+     */
+    private function _prepare_hari_khusus_payload($data) {
+        $raw_polas = isset($data['target_pola_ids']) ? $data['target_pola_ids'] : null;
+        if (is_array($raw_polas)) {
+            $pola_ids = array_values(array_filter(array_map('intval', $raw_polas)));
+            $data['target_pola_ids'] = !empty($pola_ids) ? json_encode($pola_ids) : null;
+        } elseif (!empty($raw_polas)) {
+            $decoded = json_decode((string)$raw_polas, true);
+            $pola_ids = is_array($decoded) ? array_values(array_filter(array_map('intval', $decoded))) : [];
+        } else {
+            $pola_ids = [];
+            $data['target_pola_ids'] = null;
+        }
+
+        $tgl_mulai   = $data['tanggal'];
+        $tgl_selesai = !empty($data['tanggal_selesai']) ? $data['tanggal_selesai'] : $tgl_mulai;
+        $scope       = isset($data['berlaku_untuk']) ? $data['berlaku_untuk'] : 'semua';
+
+        return [$data, $tgl_mulai, $tgl_selesai, $scope, $pola_ids];
+    }
+
+    /**
+     * Menambahkan agenda kalender (Libur, Jam Khusus, atau Bebas Pulang Awal)
+     * @param array $data
+     * @return bool|string True jika sukses, string pesan error jika bentrok
      */
     public function add_hari_khusus($data) {
-        $tgl = $data['tanggal'];
-        $check = $this->db->get_where('m_gaji_hari_khusus', ['tanggal' => $tgl])->num_rows();
-        if ($check > 0) {
-            return 'Tanggal ' . date('d/m/Y', strtotime($tgl)) . ' sudah terdaftar dalam Kalender Hari Khusus.';
+        $this->schedule->ensure_schedule_schema();
+        list($data, $tgl_mulai, $tgl_selesai, $scope, $pola_ids) = $this->_prepare_hari_khusus_payload($data);
+
+        $conflict = $this->_check_kalender_conflict($tgl_mulai, $tgl_selesai, $scope, $pola_ids, null);
+        if ($conflict !== false) {
+            return $conflict;
         }
-        return $this->db->insert('m_gaji_hari_khusus', $data);
+
+        $res = $this->db->insert('m_gaji_hari_khusus', $data);
+        $this->schedule->clear_cache();
+        return $res;
     }
 
     /**
@@ -782,17 +964,29 @@ class Payroll_model extends CI_Model {
      * @return bool
      */
     public function delete_hari_khusus($id) {
-        return $this->db->where('id', $id)->delete('m_gaji_hari_khusus');
+        $res = $this->db->where('id', (int)$id)->delete('m_gaji_hari_khusus');
+        $this->schedule->clear_cache();
+        return $res;
     }
 
     /**
      * Memperbarui agenda hari khusus
      * @param int $id
      * @param array $data
-     * @return bool
+     * @return bool|string
      */
     public function update_hari_khusus($id, $data) {
-        return $this->db->where('id', (int)$id)->update('m_gaji_hari_khusus', $data);
+        $this->schedule->ensure_schedule_schema();
+        list($data, $tgl_mulai, $tgl_selesai, $scope, $pola_ids) = $this->_prepare_hari_khusus_payload($data);
+
+        $conflict = $this->_check_kalender_conflict($tgl_mulai, $tgl_selesai, $scope, $pola_ids, (int)$id);
+        if ($conflict !== false) {
+            return $conflict;
+        }
+
+        $res = $this->db->where('id', (int)$id)->update('m_gaji_hari_khusus', $data);
+        $this->schedule->clear_cache();
+        return $res;
     }
 
     /**
@@ -801,6 +995,7 @@ class Payroll_model extends CI_Model {
      * @return array|null
      */
     public function get_hari_khusus_by_id($id) {
+        $this->schedule->ensure_schedule_schema();
         return $this->db->get_where('m_gaji_hari_khusus', ['id' => (int)$id])->row_array();
     }
 
@@ -1699,7 +1894,8 @@ class Payroll_model extends CI_Model {
                                    $apresiasi +
                                    $talangan;
 
-        $total_potongan = $kasbon + $pot_talangan + $pot_lain;
+        $pot_disiplin = isset($gaji['potongan_kedisiplinan']) ? (float)$gaji['potongan_kedisiplinan'] : 0.00;
+        $total_potongan = $kasbon + $pot_talangan + $pot_lain + $pot_disiplin;
         $take_home_pay = $total_penghasilan_kotor - $total_potongan;
 
         $this->db->where('gaji_id', $gaji_id)->update('tx_gaji_karyawan', [
@@ -1760,6 +1956,7 @@ class Payroll_model extends CI_Model {
             'potongan_kasbon'         => 0.00,
             'potongan_talangan'       => 0.00,
             'potongan_lainnya'        => 0.00,
+            'potongan_kedisiplinan'   => 0.00,
             'total_potongan'          => 0.00,
             'take_home_pay'           => 0.00,
             'jml_pegawai'             => count($rincian)
@@ -1805,6 +2002,7 @@ class Payroll_model extends CI_Model {
             $totals['potongan_kasbon']         += (float)$r['potongan_kasbon'];
             $totals['potongan_talangan']       += (float)$r['potongan_talangan'];
             $totals['potongan_lainnya']        += (float)$r['potongan_lainnya'];
+            $totals['potongan_kedisiplinan']   += isset($r['potongan_kedisiplinan']) ? (float)$r['potongan_kedisiplinan'] : 0.00;
             $totals['total_potongan']          += (float)$r['total_potongan'];
             $totals['take_home_pay']           += (float)$r['take_home_pay'];
 

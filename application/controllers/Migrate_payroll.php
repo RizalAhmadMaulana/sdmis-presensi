@@ -35,6 +35,11 @@ class Migrate_payroll extends CI_Controller {
                 `max_toleransi_telat` INT(11) NOT NULL DEFAULT 3 COMMENT 'Maksimal Pelanggaran per Bulan',
                 `nominal_bonus_tier1` DECIMAL(12,2) NOT NULL DEFAULT 50000.00 COMMENT 'Bonus Hadir Tepat Waktu Standar (<=06.48)',
                 `nominal_bonus_tier2` DECIMAL(12,2) NOT NULL DEFAULT 50000.00 COMMENT 'Bonus Hadir Pagi Super Early (<=06.30)',
+                `alfa_kebijakan` VARCHAR(30) NOT NULL DEFAULT 'gugur_semua',
+                `potongan_alfa_harian` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                `telat_kebijakan` VARCHAR(30) NOT NULL DEFAULT 'gugur_bonus',
+                `mode_potongan_telat` VARCHAR(30) NOT NULL DEFAULT 'melebihi_batas',
+                `potongan_telat_nominal` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
                 `tarif_makan_lama` DECIMAL(12,2) NOT NULL DEFAULT 5000.00 COMMENT 'Uang Makan Guru Lama >3 thn per kehadiran',
                 `tarif_makan_baru` DECIMAL(12,2) NOT NULL DEFAULT 2500.00 COMMENT 'Uang Makan Guru Baru <=3 thn per kehadiran',
                 `tarif_masa_kerja_tahunan` DECIMAL(12,2) NOT NULL DEFAULT 15000.00 COMMENT 'Tarif per tahun masa kerja GTY',
@@ -62,12 +67,20 @@ class Migrate_payroll extends CI_Controller {
         if ($check_t2 == 0) {
             $sql_t2 = "CREATE TABLE `m_gaji_hari_khusus` (
                 `id` INT(11) NOT NULL AUTO_INCREMENT,
-                `tanggal` DATE NOT NULL COMMENT 'Tanggal Hari Khusus Agenda Sekolah',
-                `keterangan` VARCHAR(255) NOT NULL COMMENT 'Contoh: Rapat Kerja, Pembagian Rapor, Ujian',
+                `tanggal` DATE NOT NULL COMMENT 'Tanggal Mulai Agenda Sekolah',
+                `tanggal_selesai` DATE NULL DEFAULT NULL COMMENT 'Tanggal Selesai Agenda Sekolah',
+                `keterangan` VARCHAR(255) NOT NULL COMMENT 'Contoh: Libur Sekolah, Jam Ramadhan, Rapat Kerja',
+                `jenis_aturan` ENUM('libur','jam_khusus','bebas_pulang_awal') NOT NULL DEFAULT 'bebas_pulang_awal',
+                `jam_masuk_khusus` TIME NULL DEFAULT NULL,
+                `jam_pulang_khusus` TIME NULL DEFAULT NULL,
+                `jam_super_early_khusus` TIME NULL DEFAULT NULL,
+                `toleransi_menit_khusus` INT(11) NULL DEFAULT NULL,
+                `berlaku_untuk` VARCHAR(20) NOT NULL DEFAULT 'semua',
+                `target_pola_ids` TEXT NULL DEFAULT NULL,
                 `boleh_pulang_awal` ENUM('y','n') NOT NULL DEFAULT 'y' COMMENT 'y = Bebas sanksi pulang awal',
                 `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (`id`),
-                UNIQUE KEY `idx_tgl_khusus` (`tanggal`)
+                KEY `idx_tgl_range` (`tanggal`, `tanggal_selesai`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;";
 
             if ($this->db->query($sql_t2)) {
@@ -222,9 +235,12 @@ class Migrate_payroll extends CI_Controller {
                 `tunj_wali_kelas` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
                 `tunj_struktural` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
                 `hari_hadir_presensi` INT(11) NOT NULL DEFAULT 0,
+                `hari_wajib_kerja` INT(11) NOT NULL DEFAULT 0,
+                `hari_alfa_count` INT(11) NOT NULL DEFAULT 0,
                 `tunj_makan` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-                `telat_tier1_count` INT(11) NOT NULL DEFAULT 0 COMMENT 'Telat Datang > 06.48',
-                `datang_lewat_0630_count` INT(11) NOT NULL DEFAULT 0 COMMENT 'Datang > 06.30',
+                `telat_tier1_count` INT(11) NOT NULL DEFAULT 0 COMMENT 'Telat Datang > Acuan Tier 1',
+                `datang_lewat_0630_count` INT(11) NOT NULL DEFAULT 0 COMMENT 'Datang > Acuan Super Early Tier 2',
+                `pulang_cepat_count` INT(11) NOT NULL DEFAULT 0,
                 `bonus_presensi_tier1` DECIMAL(12,2) NOT NULL DEFAULT 0.00 COMMENT 'Rp 50.000 jika telat <= 3x',
                 `bonus_presensi_tier2` DECIMAL(12,2) NOT NULL DEFAULT 0.00 COMMENT 'Rp 50.000 jika datang > 06.30 <= 3x',
                 `total_tunj_presensi` DECIMAL(12,2) NOT NULL DEFAULT 0.00 COMMENT 'Tier 1 + Tier 2 (Rp 0 s/d Rp 100.000)',
@@ -238,6 +254,7 @@ class Migrate_payroll extends CI_Controller {
                 `potongan_kasbon` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
                 `potongan_talangan` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
                 `potongan_lainnya` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                `potongan_kedisiplinan` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
                 `total_potongan` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
                 `take_home_pay` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
                 `catatan_penyesuaian` TEXT DEFAULT NULL,

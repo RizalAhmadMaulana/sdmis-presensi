@@ -9,6 +9,7 @@ class Attendance_record_model extends CI_Model {
         parent::__construct();
         $this->firstdate = date('2023-01-01');
         $this->today = date('Y-m-d');
+        $this->load->model('Schedule_model', 'schedule');
     }
 
 	public function get_data($tglawal,$tglakhr) {
@@ -48,10 +49,19 @@ class Attendance_record_model extends CI_Model {
             $nots = 0;
             foreach ($qtgl as $rowx) {
                 if ($rowx['tanggal']>=$row['tanggal_mulai_kerja']) {
-                    // (is_status!='ts' AND is_status!='th')
-                    $ts = $this->db->query("SELECT absen_id FROM tx_absensi WHERE is_status!='ts' AND tanggal_absen='$rowx[tanggal]' AND pegawai_id='$row[pegawai_id]' AND is_pending='n'")->row_array();
+                    $jadwal_r = $this->schedule->resolve_jadwal_harian($row['pegawai_id'], $rowx['tanggal']);
+                    // Tanggal Merah / Libur Pola tidak dihitung Tidak Hadir (Alfa)
+                    if (!$jadwal_r['is_wajib_masuk']) {
+                        continue;
+                    }
+                    $izin_r = $this->db->query("SELECT a.request_izin_id FROM tx_request_izin a JOIN tx_request_izin_pegawai b ON a.request_izin_id=b.request_izin_id WHERE b.pegawai_id='$row[pegawai_id]' AND a.is_status=1 AND a.tanggal_request<='$rowx[tanggal]' AND COALESCE(NULLIF(a.tanggal_request_end,''), a.tanggal_request)>='$rowx[tanggal]' LIMIT 1")->num_rows();
+                    if ($izin_r > 0) {
+                        continue;
+                    }
+                    $ts = $this->db->query("SELECT absen_id FROM tx_absensi WHERE is_status!='ts' AND is_status!='th' AND tanggal_absen='$rowx[tanggal]' AND pegawai_id='$row[pegawai_id]' AND is_pending='n'")->row_array();
                     if ($ts) { $totalts++; }
-                $nots++; }
+                    $nots++;
+                }
             }
 
             if (!isset($th['total'])) { $th['total'] = 0; }
@@ -143,7 +153,15 @@ class Attendance_record_model extends CI_Model {
                     if(isset($datashift['shift_jam_mulai'])) $datashiftm = $datashift['shift_jam_mulai'];
                     if(isset($datashift['shift_jam_selesai'])) $datashiftk = $datashift['shift_jam_selesai'];
 
-                    if ($datashift) {
+                    $jadwal_d = $this->schedule->resolve_jadwal_harian($id, $row['tanggal'], $datashift);
+                    if ($jadwal_d['is_libur'] && ($res['is_status'] == '' || $res['is_status'] == 'ts')) {
+                        $res['is_status'] = 'l';
+                    }
+                    if ($jadwal_d['is_jam_khusus']) {
+                        $res['j_masuk'] = $jadwal_d['jam_masuk_hm'];
+                        $res['j_pulang'] = $jadwal_d['jam_pulang_hm'];
+                        $res['j_toleransi'] = $jadwal_d['toleransi_menit'];
+                    } elseif ($datashift) {
                         $res['j_masuk'] = $datashiftm;
                         $res['j_pulang'] = $datashiftk;
                         $res['j_toleransi'] = 0;
@@ -170,7 +188,10 @@ class Attendance_record_model extends CI_Model {
                         'catatan_keluar'  => $res['catatan_keluar'],
                         'acc_keluar'  => $res['acc_keluar'],
                         'shift_jam_mulai'  => $datashiftm,
-                        'shift_jam_selesai'  => $datashiftk
+                        'shift_jam_selesai'  => $datashiftk,
+                        'bebas_pulang_awal'  => $jadwal_d['bebas_pulang_awal'],
+                        'jenis_hari'         => $jadwal_d['jenis_hari'],
+                        'keterangan_hari'    => $jadwal_d['keterangan']
                     );
                 }
 

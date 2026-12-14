@@ -9,22 +9,66 @@
     </div>
     <div class="card-body">
       <div class="pt-3">
-        <div class="row">
-          <div class="col-xl-3 col-lg-4 col-md-5 mb-4">
+        <div class="row align-items-end g-3 mb-3">
+          <div class="col-xl-3 col-lg-4 col-md-5">
             <label for="flatpickr-date" class="form-label">Filter</label>
             <div class="input-group">
               <input type="text" class="form-control filtertglabsensi" placeholder="YYYY-MM-DD" value="<?=$today;?>" id="flatpickr-date" />
               <a href="javascript:filtertglAbsensi();" class="input-group-text btn btn-outline-primary">Terapkan</a>
             </div>
           </div>
-        </div>
-        <!-- <div class="btn btn-primary w-100 p-3">
-          Untuk menampilkan filter tanggal.
 
-          <?php $day = date('D', strtotime($today));
-          $dayList = array('Sun' => 'Minggu', 'Mon' => 'Senin', 'Tue' => 'Selasa', 'Wed' => 'Rabu', 'Thu' => 'Kamis', 'Fri' => 'Jumat', 'Sat' => 'Sabtu');
-          ?>
-        </div> -->
+          <div class="col-xl-9 col-lg-8 col-md-7">
+            <?php if (!empty($kalender_hari)) { ?>
+              <div class="alert alert-warning mb-0 py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                  <div class="fw-bold small mb-1">
+                    <i class="ti ti-calendar-event me-1"></i> Aturan Kalender Khusus Aktif Tanggal <?=indo($today);?>:
+                  </div>
+                  <div class="d-flex flex-wrap gap-1">
+                    <?php foreach ($kalender_hari as $kh) :
+                      $jns = isset($kh['jenis_aturan']) ? $kh['jenis_aturan'] : 'bebas_pulang_awal';
+                      $scope_txt = 'Semua Pegawai';
+                      if (isset($kh['berlaku_untuk']) && $kh['berlaku_untuk'] === 'pola_tertentu' && !empty($kh['target_pola_array'])) {
+                        $nm = [];
+                        foreach ($kh['target_pola_array'] as $pid_k) {
+                          if (isset($polas_map[$pid_k])) $nm[] = $polas_map[$pid_k]['nama_pola'];
+                        }
+                        if (!empty($nm)) $scope_txt = implode(', ', $nm);
+                      }
+                    ?>
+                      <?php if ($jns === 'libur') { ?>
+                        <span class="badge bg-danger">
+                          Tanggal Merah / Libur: <?=htmlspecialchars($kh['keterangan']);?> (<?=htmlspecialchars($scope_txt);?>)
+                        </span>
+                      <?php } elseif ($jns === 'jam_khusus') { ?>
+                        <span class="badge bg-info text-dark">
+                          Jam Khusus <?=substr($kh['jam_masuk_khusus'], 0, 5);?> - <?=substr($kh['jam_pulang_khusus'], 0, 5);?>: <?=htmlspecialchars($kh['keterangan']);?> (<?=htmlspecialchars($scope_txt);?>)
+                        </span>
+                      <?php } else { ?>
+                        <span class="badge bg-success">
+                          Bebas Pulang Awal: <?=htmlspecialchars($kh['keterangan']);?> (<?=htmlspecialchars($scope_txt);?>)
+                        </span>
+                      <?php } ?>
+                    <?php endforeach; ?>
+                  </div>
+                </div>
+                <a href="<?=base_url('gaji/setting');?>" class="btn btn-sm btn-warning text-dark fw-semibold flex-shrink-0">
+                  <i class="ti ti-settings me-1"></i> Atur Kalender &amp; Jam Khusus
+                </a>
+              </div>
+            <?php } else { ?>
+              <div class="alert alert-light border mb-0 py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span class="small text-muted">
+                  <i class="ti ti-calendar me-1 text-primary"></i> Jadwal tanggal <b><?=indo($today);?></b> mengikuti Pola Kerja rutin karyawan (belum ada tanggal merah / jam khusus).
+                </span>
+                <a href="<?=base_url('gaji/setting');?>" class="btn btn-sm btn-outline-primary flex-shrink-0">
+                  <i class="ti ti-calendar-plus me-1"></i> Atur Tanggal Merah / Jam Khusus
+                </a>
+              </div>
+            <?php } ?>
+          </div>
+        </div>
       </div>
     </div>
     <div class="card-datatable table-responsive">

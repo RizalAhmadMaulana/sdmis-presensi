@@ -137,7 +137,8 @@ tbody td {
             }
 
             $clrjkeluarlbl = '';
-            if ($row['j_pulang']>$row['jam_keluar']) {
+            $is_bebas_pulang = !empty($row['bebas_pulang_awal']);
+            if (!$is_bebas_pulang && $row['j_pulang']>$row['jam_keluar']) {
               if ($row['jam_keluar']!='') {
                 if ($row['j_pulang']!='' && ($row['is_status']=='hhk' || $row['is_status']=='csh')) {
                   $clrjkeluar = 'text-danger';
@@ -154,7 +155,12 @@ tbody td {
           ?>
           <tr>
           <td class="w-s-n" align="center"><?=$no;?></td>
-            <td class="w-s-n" align="center"><?=indo($row['tanggal']);?></td>
+            <td class="w-s-n" align="center">
+              <?=indo($row['tanggal']);?>
+              <?php if (!empty($row['keterangan_hari'])) { ?>
+                <br/><small>(<?=htmlspecialchars($row['keterangan_hari']);?>)</small>
+              <?php } ?>
+            </td>
             <td align="center" class="font-weight-500 w-s-n">
               <?php if ($row['j_masuk']!='' && $row['j_pulang']!='') { ?>
                 <span class="text-success"><?=$row['j_masuk'];?> s/d <?=$row['j_pulang'];?></span><br/>

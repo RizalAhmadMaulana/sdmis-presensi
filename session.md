@@ -1688,12 +1688,55 @@ Pada skema sebelumnya, seluruh cabang ekstra dicampur dalam 1 checklist nama sis
   - Simpan awal & *re-scan* pada `pegawai_id = 24` berhasil menyimpan data ke `m_pegawai_face`, menulis file gambar di `assets/uploaded/faces/`, menandai `m_pegawai.is_face_registered = 'y'`, dan terbaca kembali oleh `face_status` & `face_get_descriptors` setelah disetujui (`data uji telah dibersihkan kembali setelah tes`).
 - **Catatan Browser DevTools**: Sambungan interaktif Chrome DevTools (`browser` subagent) masih belum aktif pada mesin lokal (`DevToolsActivePort` tidak ditemukan), sehingga uji visual langsung dilakukan di browser perangkat HP/laptop pengguna saat memverifikasi tampilan layar fisik.
 
+---
 
+## 📅 Kalender Libur / Tanggal Merah, Jam Kerja Khusus Dinamis (Super Early Khusus), & Sanksi Disiplin Dinamis
+**Tanggal:** 14 Desember 2026  
+**Status:** Selesai Diimplementasikan & Diverifikasi via Uji Integrasi Model, View, API, PDF, dan HTTP Lokal  
 
+### A. Ringkasan Fitur & Arsitektur Keputusan:
+1. **Pusat Pengaturan Terpadu + Banner Pintas Kehadiran Harian**:
+   - Seluruh pengaturan kalender dan sanksi dipusatkan pada menu **Penggajian → Pengaturan Aturan & Tarif** ([gaji/setting](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/gaji/Setting.php)) pada kartu **Kalender Libur & Hari Khusus** dan **Aturan Presensi 2-Tier, Bonus & Sanksi Dinamis**.
+   - Halaman **Kehadiran Harian** ([attendance](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/Attendance.php)) menampilkan banner status agenda kalender yang aktif pada tanggal tersebut beserta tombol pintas menuju `gaji/setting`.
+2. **Tiga Jenis Aturan Kalender, Rentang Tanggal, & Super Early Dinamis (`m_gaji_hari_khusus`)**:
+   - **`libur` (Tanggal Merah / Libur Sekolah)**: Pegawai tidak wajib hadir (`is_wajib_masuk = false`), tidak dihitung Alfa/Bolos di penggajian maupun Rekap Kehadiran, portal menampilkan status Libur, dan bila masuk fisik tercatat sebagai hadir bukan di hari kerja (`hbhk`).
+   - **`jam_khusus` (Jam Presensi Dinamis / Bulan Puasa / Rapat)**: Admin dapat mengatur `jam_masuk_khusus`, `jam_pulang_khusus`, **`jam_super_early_khusus` (batas Bonus Tier 2 dinamis)**, `toleransi_menit_khusus`, serta opsi `boleh_pulang_awal`.
+   - **`bebas_pulang_awal`**: Jam masuk tetap normal, hanya membebaskan penalti pulang awal (mempertahankan perilaku agenda resmi sekolah sebelumnya).
+   - Mendukung **rentang tanggal** (`tanggal` s/d `tanggal_selesai`) dan validasi bentrok cakupan pola saat tambah/edit.
+3. **Cakupan Fleksibel Per Pola Kerja (`berlaku_untuk` & `target_pola_ids`)**:
+   - Mendukung **`semua`** (berlaku seluruh pegawai/pola) atau **`pola_tertentu`** (multi-pilih dari `m_pola_kerja`, misalnya pola guru libur semester sedangkan pola staf/admin tetap masuk). Aturan spesifik pola memprioritaskan kecocokan pola atas aturan global `semua` untuk tanggal yang sama.
+4. **Pemetaan Akhir Pekan Pola Mingguan (`Schedule_model::get_employee_pola_for_date`)**:
+   - Pola kerja mingguan 5 hari atau 6 hari tanpa baris `is_work = 'n'` eksplisit di `m_pola_kerja_det` dipetakan berbasis ISO *day-of-week* (`date('N')`: Senin–Jumat untuk siklus 5 hari, Senin–Sabtu untuk siklus 6 hari) sehingga Sabtu/Minggu libur rutin tidak tergeser akibat tanggal mulai pola dan tidak dihitung Alfa palsu. Hari dengan jadwal masuk pola lebih siang dari standar global (mis. Sabtu `08:00`) memakai jam pola tersebut sebagai acuan Tier 1/Tier 2.
+5. **Kebijakan & Denda Sanksi Disiplin Dinamis (`m_gaji_setting_global` & `tx_gaji_karyawan`)**:
+   - Kebijakan Alfa (`alfa_kebijakan`: `gugur_semua`, `hitung_pelanggaran`, `abaikan_bonus`) + nominal `potongan_alfa_harian`.
+   - Kebijakan Telat (`telat_kebijakan`: `gugur_bonus`, `abaikan_bonus`), mode denda telat (`mode_potongan_telat`: `melebihi_batas`, `semua_kejadian`), dan nominal `potongan_telat_nominal`.
+   - Rincian `hari_wajib_kerja`, `hari_alfa_count`, `pulang_cepat_count`, dan `potongan_kedisiplinan` tersimpan pada `tx_gaji_karyawan`, tetap terjaga saat `recalculate_single_karyawan()`, serta tampil di detail periode gaji dan Slip A5 PDF (`Pot. Disiplin (Alfa/Telat)`).
 
+### B. Daftar File Baru & Diubah:
+1. **[Schedule_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/Schedule_model.php)** *(Model Baru — Single Source of Truth Jadwal Harian)*:
+   - Mengimplementasikan *self-healing migration* `ensure_schedule_schema()` untuk menambah kolom baru pada `m_gaji_hari_khusus`, `m_gaji_setting_global`, dan `tx_gaji_karyawan`, serta melepas indeks unik `idx_tgl_khusus` menjadi indeks rentang `idx_tgl_range` agar aturan berbeda pola dapat berdampingan di tanggal yang sama.
+   - Menggunakan cache statis per-request (`clear_cache()`), mendukung `get_setting_global()`, `get_all_pola_kerja()`, `get_kalender_rules_for_date()`, `get_matching_kalender_rule()`, `get_employee_pola_for_date()`, dan `resolve_jadwal_harian()`.
+2. **[Payroll_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/Payroll_model.php)**:
+   - Memperbarui `hitung_presensi_pegawai()` dengan iterasi harian berdasar `Schedule_model::resolve_jadwal_harian()`, deteksi Alfa hanya pada hari lampau wajib kerja tanpa izin resmi, serta kalkulasi bonus & `potongan_kedisiplinan` dinamis.
+   - Memperbarui `kalkulasi_gaji_pegawai()`, `batch_generate_payroll()`, `recalculate_single_karyawan()`, `get_reconciliation_data()`, dan CRUD kalender (`add_hari_khusus`, `update_hari_khusus`, `_prepare_hari_khusus_payload`, `_check_kalender_conflict`).
+3. **[Setting.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/gaji/Setting.php)** & **[gaji/setting/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/setting/index.php)**:
+   - Menambahkan input pengaturan kebijakan/nominal sanksi Alfa & Telat serta modal Tambah/Edit Agenda Kalender (pilihan 3 jenis aturan, rentang tanggal, `jam_masuk_khusus`, `jam_pulang_khusus`, `jam_super_early_khusus`, `toleransi_menit_khusus`, perlakuan pulang awal, dan checkbox `semua` / `pola_tertentu`).
+4. **[Attendance.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/Attendance.php)**, **[attendance/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/attendance/index.php)**, & **[Attendance_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/Attendance_model.php)**:
+   - Sinkronisasi status `'l'` dan jam kerja khusus (`j_masuk`, `j_pulang`, `j_toleransi`) pada baris belum tersentuh (`'ts'`/`'l'`), serta menampilkan banner agenda kalender aktif + tombol pintas ke pengaturan kalender.
+5. **[Attendance_record_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/Attendance_record_model.php)**, **[attendance_record/detail.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/attendance_record/detail.php)**, & **[attendance_record/download_detail.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/attendance_record/download_detail.php)**:
+   - Mengecualikan hari libur kalender, hari non-kerja pola, dan izin resmi disetujui dari hitungan Tidak Hadir (`th`), menandai status `bebas_pulang_awal` agar tidak memicu label merah "Lebih awal", serta menampilkan badge keterangan agenda.
+6. **[Post_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/api/Post_model.php)** & **[Get_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/api/Get_model.php)**:
+   - Portal guru otomatis membaca status Libur & Jam Kerja Khusus dari `Schedule_model::resolve_jadwal_harian()`.
+7. **[gaji/periode/detail.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/periode/detail.php)**, **[Payroll_pdf.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/libraries/Payroll_pdf.php)**, & **[Migrate_payroll.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/Migrate_payroll.php)**:
+   - Menampilkan ringkasan wajib kerja/alfa & potongan kedisiplinan di detail gaji dan Slip Gaji A5 PDF, serta menyinkronkan skema SQL di endpoint migrasi manual `/migrate_payroll`.
 
-
-
-
-
+### C. Hasil Pengujian (*Verification*):
+- **`php -l` Syntax Lint**: **15/15 file** (`Schedule_model.php`, `Payroll_model.php`, `Setting.php`, `setting/index.php`, `Attendance.php`, `attendance/index.php`, `Attendance_model.php`, `Attendance_record_model.php`, `detail.php`, `download_detail.php`, `Post_model.php`, `Get_model.php`, `periode/detail.php`, `Payroll_pdf.php`, `Migrate_payroll.php`) lolos tanpa error sintaks (`No syntax errors detected`).
+- **Uji Integrasi Terprogram CodeIgniter 3 + MySQL `db_absensi` (29/29 Skenario LULUS, 0 Gagal)**:
+  - Verifikasi *auto-migration* skema kolom `m_gaji_hari_khusus`, `m_gaji_setting_global`, `tx_gaji_karyawan`, dan penghapusan indeks unik `idx_tgl_khusus`.
+  - Pemetaan akhir pekan: Pola `MIS` (5 hari) libur Sabtu & Minggu; Pola `Admin` (6 hari) masuk Sabtu `08:00-12:00` (`tier1 = 08:00`) dan libur Minggu.
+  - CRUD Kalender: rentang tanggal + cakupan pola, penolakan bentrok pola sama, pengizinan aturan paralel untuk pola berbeda (`MIS` Libur vs `Admin` Jam Khusus di tanggal sama), serta `jam_super_early_khusus` & `bebas_pulang_awal`.
+  - Mesin Penggajian & Sanksi: perhitungan mode `gugur_semua`, `hitung_pelanggaran`, `semua_kejadian` vs `melebihi_batas`, `recalculate_single_karyawan()` mempertahankan `potongan_kedisiplinan`, dan render A5 PDF via `Payroll_pdf` mengandung label `Pot. Disiplin` (data uji sementara dibersihkan kembali otomatis di blok `finally`).
+  - Rekap & Portal API: `Attendance_record_model::get_data()`, `get_detail()`, `Attendance_model::get_data()`, `Get_model::attendance_data()`, dan `Post_model::post_attendance()` memetakan status `'l'`, jam khusus, serta pengecualian Alfa secara konsisten, dan render view `gaji/setting/index`, `attendance/index`, `attendance_record/detail` bersih tanpa error PHP.
+- **Uji HTTP Lokal (`http://localhost/mis_dev/sdmis/`)**: Akses ke `/`, `/gaji/setting`, `/attendance`, dan `/attendance_record` mengembalikan HTTP 200 (termasuk *redirect* login `auth` saat belum terautentikasi) tanpa fatal/parse PHP error.
 

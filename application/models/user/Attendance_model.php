@@ -5,10 +5,12 @@ class Attendance_model extends CI_Model {
 
     public function __construct() {
         parent::__construct();
+        $this->load->model('Schedule_model', 'schedule');
     }
 
 	public function get_data($tgl,$statt) {
         $data = array();
+        $this->schedule->ensure_schedule_schema();
 
         if ($tgl==date('Y-m-d')) {
             $check_tgl = $this->db->query("SELECT * FROM tx_tanggal WHERE tanggal='$tgl'")->num_rows();
@@ -28,41 +30,34 @@ class Attendance_model extends CI_Model {
         $result = $this->db->query($query)->result_array();
 
         foreach ($result as $row) {
+            $jadwal_h = $this->schedule->resolve_jadwal_harian($row['pid'], $tgl);
+            $pola_aktif = (isset($row['mulai_berlaku_tanggal']) && $tgl >= $row['mulai_berlaku_tanggal']);
 
-            $q2 = $this->db->query("SELECT * FROM tx_absensi WHERE tanggal_absen='$tgl' AND pegawai_id='$row[pid]'")->num_rows();
+            if ($pola_aktif || $jadwal_h['is_kalender_libur'] || $jadwal_h['is_jam_khusus']) {
+                $st = $jadwal_h['is_libur'] ? 'l' : 'ts';
 
-            if (isset($row['mulai_berlaku_tanggal'])) {
-                if ($tgl>=$row['mulai_berlaku_tanggal']) {
+                $existing_ab = $this->db->query(
+                    "SELECT absen_id, is_status, jam_masuk, is_request FROM tx_absensi WHERE tanggal_absen = ? AND pegawai_id = ? LIMIT 1",
+                    [$tgl, $row['pid']]
+                )->row_array();
 
-                    $tgl1 = strtotime($row['mulai_berlaku_tanggal']); 
-                    $tgl2 = strtotime($tgl); 
-
-                    $jarak = $tgl2 - $tgl1;
-                    $hari = $jarak / 60 / 60 / 24;
-                    // $checkJumlahPola = checkJumlahPola($row['pola_kerja_id'],$hari+($row['dari_hari_ke']-1));
-                    $checkJumlahPola = checkJumlahPola($row['pola_kerja_id'],$hari+($row['dari_hari_ke']));
-                    $q = $this->db->query("SELECT a.*, b.toleransi_terlambat FROM m_pola_kerja_det a 
-                        JOIN m_pola_kerja b ON a.pola_kerja_id=b.pola_kerja_id 
-                        WHERE a.pola_kerja_id='$row[pola_kerja_id]' AND a.is_day='$checkJumlahPola'")->row_array();
-
-                    if (!isset($q['jam_masuk'])) { $q['jam_masuk'] = ''; }
-                    if (!isset($q['jam_pulang'])) { $q['jam_pulang'] = ''; }
-                    if (!isset($q['toleransi_terlambat'])) { $q['toleransi_terlambat'] = ''; }
-
-                    if (isset($q['is_work']) && $q['is_work']=='n') { $st = 'l'; }else{ $st = 'ts'; }
-                    
-                    
-                        if ($q2==0) {
-                            $datains = [
-                                'tanggal_absen'       => $tgl,
-                                'pegawai_id'          => $row['pid'],
-                                'j_masuk'             => $q['jam_masuk'],
-                                'j_pulang'            => $q['jam_pulang'],
-                                'j_toleransi'         => $q['toleransi_terlambat'],
-                                'is_status'           => $st
-                            ];
-                            $this->db->insert('tx_absensi', $datains);
-                        }
+                if (!$existing_ab) {
+                    $datains = [
+                        'tanggal_absen' => $tgl,
+                        'pegawai_id'    => $row['pid'],
+                        'j_masuk'       => $jadwal_h['jam_masuk_hm'],
+                        'j_pulang'      => $jadwal_h['jam_pulang_hm'],
+                        'j_toleransi'   => $jadwal_h['toleransi_pola_menit'],
+                        'is_status'     => $st
+                    ];
+                    $this->db->insert('tx_absensi', $datains);
+                } elseif (empty($existing_ab['jam_masuk']) && (int)$existing_ab['is_request'] === 0 && in_array(strtolower((string)$existing_ab['is_status']), ['ts', 'l', ''], true)) {
+                    $this->db->where('absen_id', $existing_ab['absen_id'])->update('tx_absensi', [
+                        'j_masuk'     => $jadwal_h['jam_masuk_hm'],
+                        'j_pulang'    => $jadwal_h['jam_pulang_hm'],
+                        'j_toleransi' => $jadwal_h['toleransi_pola_menit'],
+                        'is_status'   => $st
+                    ]);
                 }
             }
         }

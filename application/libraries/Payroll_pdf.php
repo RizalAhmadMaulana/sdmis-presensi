@@ -367,8 +367,8 @@ class Payroll_pdf {
         if ((float)$s['tunj_wali_kelas'] > 0)       $income_items[] = ['Tunj. Wali Kelas', $s['tunj_wali_kelas']];
         if ((float)$s['tunj_struktural'] > 0)       $income_items[] = ['Tunj. Struktural / Tugas', $s['tunj_struktural']];
         $income_items[] = ['Uang Makan (' . (int)$s['hari_hadir_presensi'] . ' hr)', $s['tunj_makan']];
-        if ((float)$s['bonus_presensi_tier1'] > 0)  $income_items[] = ['Bonus Tier 1 (<=06.48)', $s['bonus_presensi_tier1']];
-        if ((float)$s['bonus_presensi_tier2'] > 0)  $income_items[] = ['Bonus Tier 2 (<=06.30)', $s['bonus_presensi_tier2']];
+        if ((float)$s['bonus_presensi_tier1'] > 0)  $income_items[] = ['Bonus Tier 1 (Tepat Waktu)', $s['bonus_presensi_tier1']];
+        if ((float)$s['bonus_presensi_tier2'] > 0)  $income_items[] = ['Bonus Tier 2 (Super Early)', $s['bonus_presensi_tier2']];
         if ((float)$s['honor_ekstra_lunas'] > 0)    $income_items[] = ['Honor Ekstrakurikuler', $s['honor_ekstra_lunas']];
         if ((float)$s['talangan_operasional'] > 0)  $income_items[] = ['Talangan Operasional', $s['talangan_operasional']];
         if ((float)$s['tunj_transport'] > 0)        $income_items[] = ['Tunjangan Transport', $s['tunj_transport']];
@@ -395,6 +395,9 @@ class Payroll_pdf {
 
         // Susun item Potongan
         $deduct_items = [];
+        if (!empty($s['potongan_kedisiplinan']) && (float)$s['potongan_kedisiplinan'] > 0) {
+            $deduct_items[] = ['Pot. Disiplin (Alfa/Telat)', $s['potongan_kedisiplinan']];
+        }
         if ((float)$s['potongan_kasbon'] > 0)   $deduct_items[] = ['Potongan Kasbon', $s['potongan_kasbon']];
         if ((float)$s['potongan_talangan'] > 0) $deduct_items[] = ['Potongan Talangan', $s['potongan_talangan']];
         if ((float)$s['potongan_lainnya'] > 0)  $deduct_items[] = ['Potongan Lain-lain', $s['potongan_lainnya']];

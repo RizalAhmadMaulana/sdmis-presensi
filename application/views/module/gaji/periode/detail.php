@@ -196,20 +196,23 @@
                 <!-- Presensi & Bonus 2-Tier -->
                 <td>
                   <div class="small fw-semibold">
-                    <i class="ti ti-check text-success"></i> Hadir: <b><?=$r['hari_hadir_presensi'];?></b> hari
+                    <i class="ti ti-check text-success"></i> Hadir: <b><?=$r['hari_hadir_presensi'];?></b><?php if (!empty($r['hari_wajib_kerja'])) { ?> / <?=$r['hari_wajib_kerja'];?><?php } ?> hr
+                    <?php if (!empty($r['hari_alfa_count']) && (int)$r['hari_alfa_count'] > 0) { ?>
+                      <span class="badge bg-danger ms-1" style="font-size: 10px;">Alfa: <?=(int)$r['hari_alfa_count'];?> hr</span>
+                    <?php } ?>
                   </div>
                   <div class="small text-muted">
-                    Telat &gt;06.48: <?=$r['telat_tier1_count'];?>x &bull; &gt;06.30: <?=$r['datang_lewat_0630_count'];?>x
+                    Telat T1: <?=$r['telat_tier1_count'];?>x &bull; T2: <?=$r['datang_lewat_0630_count'];?>x<?php if (!empty($r['pulang_cepat_count']) && (int)$r['pulang_cepat_count'] > 0) { ?> &bull; Plg Awal: <?=(int)$r['pulang_cepat_count'];?>x<?php } ?>
                   </div>
                   <div class="mt-1">
                     <?php if ($r['bonus_presensi_tier1'] > 0) { ?>
-                      <span class="badge bg-success p-1 small" title="Tier 1: Telat <= 3x">+Rp 50rb (T1)</span>
+                      <span class="badge bg-success p-1 small" title="Bonus Tier 1">+Rp <?=number_format($r['bonus_presensi_tier1']/1000, 0);?>rb (T1)</span>
                     <?php } else { ?>
-                      <span class="badge bg-label-danger p-1 small" title="Tier 1 Hangus (Telat > 3x)">T1 Hangus</span>
+                      <span class="badge bg-label-danger p-1 small" title="Bonus Tier 1 Hangus">T1 Hangus</span>
                     <?php } ?>
 
                     <?php if ($r['bonus_presensi_tier2'] > 0) { ?>
-                      <span class="badge bg-success p-1 small" title="Tier 2: Hadir <= 06.30">+Rp 50rb (T2)</span>
+                      <span class="badge bg-success p-1 small" title="Bonus Tier 2">+Rp <?=number_format($r['bonus_presensi_tier2']/1000, 0);?>rb (T2)</span>
                     <?php } ?>
                   </div>
                 </td>
@@ -235,8 +238,14 @@
                   <?php } ?>
                 </td>
 
-                <!-- Penyesuaian Manual (Talangan / Kasbon) -->
+                <!-- Penyesuaian Manual & Sanksi Kedisiplinan -->
                 <td>
+                  <?php if (!empty($r['potongan_kedisiplinan']) && (float)$r['potongan_kedisiplinan'] > 0) { ?>
+                    <div class="small mb-1 text-danger fw-semibold">
+                      <span class="badge bg-label-danger p-1" style="font-size: 10px;">-</span>
+                      Sanksi Disiplin (Alfa/Telat): <b>Rp <?=number_format($r['potongan_kedisiplinan'], 0, ',', '.');?></b>
+                    </div>
+                  <?php } ?>
                   <?php if (!empty($r['penyesuaian'])) { ?>
                     <?php foreach ($r['penyesuaian'] as $pny) : ?>
                       <div class="small mb-1 d-flex justify-content-between align-items-center">
@@ -260,7 +269,7 @@
                         <?php } ?>
                       </div>
                     <?php endforeach; ?>
-                  <?php } else { ?>
+                  <?php } elseif (empty($r['potongan_kedisiplinan']) || (float)$r['potongan_kedisiplinan'] <= 0) { ?>
                     <span class="text-muted small">-</span>
                   <?php } ?>
                 </td>

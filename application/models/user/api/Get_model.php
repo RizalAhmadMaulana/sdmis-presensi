@@ -9,6 +9,7 @@ class Get_model extends CI_Model {
         parent::__construct();
         $this->compid = '';
         $this->today = date('Y-m-d');
+        $this->load->model('Schedule_model', 'schedule');
     }
 
     public function location_office($postjson) {
@@ -62,29 +63,15 @@ class Get_model extends CI_Model {
                 if ($this->today>=$row['mulai_berlaku_tanggal']) {
 
                     $tgl = date("Y-m-d", strtotime($this->today." +".$no++." day"));
+                    $jadwal_g = $this->schedule->resolve_jadwal_harian($row['pid'], $tgl);
 
-                    $tgl1 = strtotime($row['mulai_berlaku_tanggal']); 
-                    $tgl2 = strtotime($tgl); 
-
-                    $jarak = $tgl2 - $tgl1;
-                    $hari = $jarak / 60 / 60 / 24;
-                    $checkJumlahPola = checkJumlahPola($row['pola_kerja_id'],$hari+($row['dari_hari_ke']));
-
-                    $q = $this->db->query("SELECT a.*, b.toleransi_terlambat FROM m_pola_kerja_det a 
-                        JOIN m_pola_kerja b ON a.pola_kerja_id=b.pola_kerja_id 
-                        WHERE a.pola_kerja_id='$row[pola_kerja_id]' AND a.is_day='$checkJumlahPola'")->row_array();
-
-                    if (!isset($q['jam_masuk'])) { $q['jam_masuk'] = ''; }
-                    if (!isset($q['jam_pulang'])) { $q['jam_pulang'] = ''; }
-                    if (!isset($q['toleransi_terlambat'])) { $q['toleransi_terlambat'] = ''; }
-
-                    if (isset($q['is_work']) && $q['is_work']=='n') { $st = 'l'; }else{ $st = 'ts'; }
+                    $st = $jadwal_g['is_libur'] ? 'l' : 'ts';
 
                     if ($st=='l') {
-                        $status= 'Libur';
+                        $status= !empty($jadwal_g['keterangan']) ? 'Libur (' . $jadwal_g['keterangan'] . ')' : 'Libur';
                         $clr= 'bg-danger';
                     }else{
-                        $status= 'Hari Kerja';
+                        $status= $jadwal_g['is_jam_khusus'] ? 'Hari Kerja (' . $jadwal_g['jam_masuk_hm'] . '-' . $jadwal_g['jam_pulang_hm'] . ')' : 'Hari Kerja';
                         $clr= 'bg-white';
                     }
 
@@ -93,9 +80,9 @@ class Get_model extends CI_Model {
                         'is_status'           => $st,
                         'status'              => $status,
                         'color'               => $clr,
-                        'j_masuk'             => substr($q['jam_masuk'],0,5),
-                        'j_pulang'            => substr($q['jam_pulang'],0,5),
-                        'j_toleransi'         => $q['toleransi_terlambat']." Menit",
+                        'j_masuk'             => $jadwal_g['jam_masuk_hm'],
+                        'j_pulang'            => $jadwal_g['jam_pulang_hm'],
+                        'j_toleransi'         => $jadwal_g['toleransi_pola_menit']." Menit",
                     );
                 }else{
                     $msgpola = 'Pola kerja akan tersedia mulai pada tanggal '.$row['mulai_berlaku_tanggal']. ', tapi kamu masih bisa melakukan absen jika itu diperlukan.';
@@ -185,13 +172,22 @@ class Get_model extends CI_Model {
                         $res2 = $this->db->query("SELECT a.tipe_request FROM tx_request_izin a JOIN tx_request_izin_pegawai b ON a.request_izin_id=b.request_izin_id WHERE b.pegawai_id='$postjson[id]' AND a.tanggal_request<='$row[tanggal]' AND a.tanggal_request_end>='$row[tanggal]' AND a.is_status=1")->row_array();
 
                         if(isset($res2['tipe_request'])) $res['is_status'] = $res2['tipe_request'];
+                        $jadwal_hist = $this->schedule->resolve_jadwal_harian($postjson['id'], $row['tanggal']);
+                        if (($res['is_status']=='' || $res['is_status']=='ts') && $jadwal_hist['is_libur']) {
+                            $res['is_status'] = 'l';
+                        }
+                        if ($jadwal_hist['is_jam_khusus']) {
+                            $res['j_masuk'] = $jadwal_hist['jam_masuk_hm'];
+                            $res['j_pulang'] = $jadwal_hist['jam_pulang_hm'];
+                            $res['j_toleransi'] = $jadwal_hist['toleransi_pola_menit'];
+                        }
                         $txt_color = 'color-dark';
                         if($res['is_status']=='' || $res['is_status']=='ts'){
                           $txt_swork = 'Tidak Ada Status';
                         }else if($res['is_status']=='th'){
                           $txt_swork = 'Tidak Hadir / Alfa';
                         }else if($res['is_status']=='l'){
-                          $txt_swork = 'Libur';
+                          $txt_swork = !empty($jadwal_hist['keterangan']) ? 'Libur (' . $jadwal_hist['keterangan'] . ')' : 'Libur';
                           $txt_color = 'color-danger';
                         }else if($res['is_status']=='hhk'){
                           $txt_swork = 'Masuk Kerja';

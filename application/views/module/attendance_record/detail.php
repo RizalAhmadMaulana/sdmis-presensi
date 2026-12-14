@@ -105,7 +105,8 @@
             }
 
             $clrjkeluarlbl = '';
-            if ($row['j_pulang']>$row['jam_keluar']) {
+            $is_bebas_pulang = !empty($row['bebas_pulang_awal']);
+            if (!$is_bebas_pulang && $row['j_pulang']>$row['jam_keluar']) {
               if ($row['jam_keluar']!='') {
                 if ($row['j_pulang']!='' && ($row['is_status']=='hhk' || $row['is_status']=='csh')) {
                   $clrjkeluar = 'text-danger';
@@ -121,7 +122,12 @@
             }
           ?>
           <tr>
-            <td class="w-s-n"><?=indo($row['tanggal']);?></td>
+            <td class="w-s-n">
+              <?=indo($row['tanggal']);?>
+              <?php if (!empty($row['keterangan_hari'])) { ?>
+                <br/><span class="badge bg-label-info" style="font-size: 10px;"><?=htmlspecialchars($row['keterangan_hari']);?></span>
+              <?php } ?>
+            </td>
             <td class="font-weight-500 w-s-n">
               <?php if ($row['j_masuk']!='' && $row['j_pulang']!='') { ?>
                 <span class="text-success"><?=$row['j_masuk'];?> s/d <?=$row['j_pulang'];?></span><br/>

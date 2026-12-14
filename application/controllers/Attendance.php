@@ -10,6 +10,7 @@ class Attendance extends CI_Controller {
         $this->load->model('other_model', 'other');
         $this->load->model('user/menu_model', 'menu');
         $this->load->model('user/attendance_model', 'att');
+        $this->load->model('Schedule_model', 'schedule');
     }
 
     public function index($tgl = null) {
@@ -33,7 +34,9 @@ class Attendance extends CI_Controller {
             $this->session->set_flashdata('message', '<div class="me-3 ms-3"><div class="alert alert-warning p-cg" role="alert">Maksimal 3 hari kedepan dari tanggal sekarang.</div></div>');
         }
 
-        $data['datas']  = $this->att->get_data($data['today'],'n');
+        $data['datas']         = $this->att->get_data($data['today'],'n');
+        $data['kalender_hari'] = $this->schedule->get_kalender_rules_for_date($data['today']);
+        $data['polas_map']     = $this->schedule->get_all_pola_kerja();
 
         $this->load->view('templates/header', $data);
         $this->load->view('templates/sidemenu', $data);
