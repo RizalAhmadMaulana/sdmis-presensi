@@ -74,7 +74,7 @@ class Payroll_pdf {
             ['title' => 'WALI / STR',    'w' => 17.0, 'align' => 'R'],
             ['title' => 'U. MAKAN',      'w' => 16.0, 'align' => 'R'],
             ['title' => 'BONUS',         'w' => 16.0, 'align' => 'R'],
-            ['title' => 'EKSTRA',        'w' => 17.0, 'align' => 'R'],
+            ['title' => 'EKSTRA/TUGAS',  'w' => 17.0, 'align' => 'R'],
             ['title' => 'TALANGAN / ADJ', 'w' => 18.0, 'align' => 'R'],
             ['title' => 'TOTAL KOTOR',   'w' => 20.0, 'align' => 'R'],
             ['title' => 'POTONGAN',      'w' => 16.0, 'align' => 'R'],
@@ -114,7 +114,7 @@ class Payroll_pdf {
                 $this->_fmt($wali_str),
                 $this->_fmt($r['tunj_makan']),
                 $this->_fmt($r['total_tunj_presensi']),
-                $this->_fmt($r['honor_ekstra_lunas']),
+                $this->_fmt((float)$r['honor_ekstra_lunas'] + (float)($r['honor_operasional'] ?? 0)),
                 $this->_fmt($adj_plus),
                 $this->_fmt($r['total_penghasilan_kotor']),
                 $pot > 0 ? $this->_fmt($pot) : '0',
@@ -172,7 +172,7 @@ class Payroll_pdf {
             5  => $this->_fmt($tot_wali_str),
             6  => $this->_fmt($totals['tunj_makan']),
             7  => $this->_fmt($totals['total_tunj_presensi']),
-            8  => $this->_fmt($totals['honor_ekstra_lunas']),
+            8  => $this->_fmt((float)$totals['honor_ekstra_lunas'] + (float)($totals['honor_operasional'] ?? 0)),
             9  => $this->_fmt($tot_adj_plus),
             10 => $this->_fmt($totals['total_penghasilan_kotor']),
             11 => $tot_pot > 0 ? $this->_fmt($tot_pot) : '0',
@@ -360,16 +360,23 @@ class Payroll_pdf {
         $pdf->cell($right_x + $right_lbl_w, $y, $right_val_w, $hdr_h, 'JUMLAH (Rp)', 'R', 1.5);
 
         // Susun item Penerimaan
-        $income_items = [
-            ['Gaji Pokok', $s['gaji_pokok']]
-        ];
+        $is_pay_per_task = (!empty($s['skema_gaji']) && $s['skema_gaji'] === 'per_pekerjaan');
+        $income_items = [];
+        if (!$is_pay_per_task || (float)$s['gaji_pokok'] > 0) {
+            $income_items[] = ['Gaji Pokok', $s['gaji_pokok']];
+        }
         if ((float)$s['tunj_masa_kerja'] > 0)       $income_items[] = ['Tunj. Masa Kerja (' . (int)$s['masa_kerja_tahun'] . ' th)', $s['tunj_masa_kerja']];
         if ((float)$s['tunj_wali_kelas'] > 0)       $income_items[] = ['Tunj. Wali Kelas', $s['tunj_wali_kelas']];
         if ((float)$s['tunj_struktural'] > 0)       $income_items[] = ['Tunj. Struktural / Tugas', $s['tunj_struktural']];
-        $income_items[] = ['Uang Makan (' . (int)$s['hari_hadir_presensi'] . ' hr)', $s['tunj_makan']];
+        if (!$is_pay_per_task || (float)$s['tunj_makan'] > 0) {
+            $income_items[] = ['Uang Makan (' . (int)$s['hari_hadir_presensi'] . ' hr)', $s['tunj_makan']];
+        }
         if ((float)$s['bonus_presensi_tier1'] > 0)  $income_items[] = ['Bonus Tier 1 (Tepat Waktu)', $s['bonus_presensi_tier1']];
         if ((float)$s['bonus_presensi_tier2'] > 0)  $income_items[] = ['Bonus Tier 2 (Super Early)', $s['bonus_presensi_tier2']];
         if ((float)$s['honor_ekstra_lunas'] > 0)    $income_items[] = ['Honor Ekstrakurikuler', $s['honor_ekstra_lunas']];
+        if (!empty($s['honor_operasional']) && (float)$s['honor_operasional'] > 0) {
+            $income_items[] = ['Honor Tugas Marbot/OB (' . (int)($s['jumlah_tugas_valid'] ?? 0) . 'x)', $s['honor_operasional']];
+        }
         if ((float)$s['talangan_operasional'] > 0)  $income_items[] = ['Talangan Operasional', $s['talangan_operasional']];
         if ((float)$s['tunj_transport'] > 0)        $income_items[] = ['Tunjangan Transport', $s['tunj_transport']];
         if ((float)$s['tunj_kesetaraan'] > 0)       $income_items[] = ['Tunj. Kesetaraan', $s['tunj_kesetaraan']];

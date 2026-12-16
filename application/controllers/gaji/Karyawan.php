@@ -122,9 +122,18 @@ class Karyawan extends CI_Controller {
             $status_kepegawaian = 'gty';
         }
 
+        $skema_gaji = trim((string)$this->input->post('skema_gaji', true));
+        if (!in_array($skema_gaji, ['reguler', 'per_pekerjaan', 'kombinasi'], true)) {
+            $skema_gaji = 'reguler';
+        }
+
         $data_save = [
-            'status_kepegawaian'      => $status_kepegawaian,
-            'is_wali_kelas'           => $is_wali_kelas,
+            'status_kepegawaian'            => $status_kepegawaian,
+            'skema_gaji'                    => $skema_gaji,
+            'hitung_tunj_makan'             => $this->input->post('hitung_tunj_makan', true) === 'n' ? 'n' : 'y',
+            'hitung_bonus_presensi'         => $this->input->post('hitung_bonus_presensi', true) === 'n' ? 'n' : 'y',
+            'hitung_potongan_alfa_presensi' => $this->input->post('hitung_potongan_alfa_presensi', true) === 'n' ? 'n' : 'y',
+            'is_wali_kelas'                 => $is_wali_kelas,
             'nama_jabatan_struktural' => !empty($nama_jabatan_struktural) ? $nama_jabatan_struktural : null,
             'nominal_tunj_struktural' => $nominal_tunj_struktural,
             'gaji_pokok_nominal'      => $gaji_pokok_nominal,

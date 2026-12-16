@@ -178,6 +178,16 @@ function count_lembur() {
     return array('num'=>$result->num_rows(), 'result'=>$result->result_array());
 }
 
+function count_operasional_pending() {
+    $CI = get_instance();
+    try {
+        $CI->load->model('Operasional_model', 'op_notif_m');
+        return $CI->op_notif_m->count_pending_approvals(10);
+    } catch (\Throwable $e) {
+        return array('num' => 0, 'result' => array());
+    }
+}
+
 function indo($tgl = null){
     if ($tgl!=null) {
         $date = substr($tgl,0,10);

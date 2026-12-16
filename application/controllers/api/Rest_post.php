@@ -22,6 +22,7 @@ class Rest_post extends CI_Controller {
             exit();
         }
         $this->load->model('user/api/post_model', 'post');
+        $this->load->model('user/api/Operasional_api_model', 'op_api');
 
         require APPPATH.'libraries/phpmailer/src/Exception.php';
         require APPPATH.'libraries/phpmailer/src/PHPMailer.php';
@@ -134,6 +135,51 @@ class Rest_post extends CI_Controller {
             echo $this->post->face_status($postjson);
         } catch (\Throwable $e) {
             echo json_encode(array('status' => false, 'msg' => 'Terjadi kesalahan server saat mengecek status biometrik: ' . $e->getMessage()));
+        }
+    }
+
+    function tugas_dashboard() {
+        try {
+            $postjson = $this->_read_json_payload();
+            echo $this->op_api->tugas_dashboard($postjson);
+        } catch (\Throwable $e) {
+            echo json_encode(array('status' => false, 'is_operasional' => false, 'msg' => 'Gagal memuat tugas operasional: ' . $e->getMessage()));
+        }
+    }
+
+    function tugas_submit() {
+        try {
+            $postjson = $this->_read_json_payload();
+            echo $this->op_api->tugas_submit($postjson);
+        } catch (\Throwable $e) {
+            echo json_encode(array('status' => false, 'msg' => 'Gagal mengirim bukti tugas: ' . $e->getMessage()));
+        }
+    }
+
+    function tugas_custom() {
+        try {
+            $postjson = $this->_read_json_payload();
+            echo $this->op_api->tugas_custom($postjson);
+        } catch (\Throwable $e) {
+            echo json_encode(array('status' => false, 'msg' => 'Gagal menyimpan tugas tambahan: ' . $e->getMessage()));
+        }
+    }
+
+    function ibadah_submit() {
+        try {
+            $postjson = $this->_read_json_payload();
+            echo $this->op_api->ibadah_submit($postjson);
+        } catch (\Throwable $e) {
+            echo json_encode(array('status' => false, 'msg' => 'Gagal mengirim laporan ibadah: ' . $e->getMessage()));
+        }
+    }
+
+    function tugas_rekap_harian() {
+        try {
+            $postjson = $this->_read_json_payload();
+            echo $this->op_api->tugas_rekap_harian($postjson);
+        } catch (\Throwable $e) {
+            echo json_encode(array('status' => false, 'msg' => 'Gagal menyusun rekap harian: ' . $e->getMessage()));
         }
     }
 

@@ -1740,3 +1740,51 @@ Pada skema sebelumnya, seluruh cabang ekstra dicampur dalam 1 checklist nama sis
   - Rekap & Portal API: `Attendance_record_model::get_data()`, `get_detail()`, `Attendance_model::get_data()`, `Get_model::attendance_data()`, dan `Post_model::post_attendance()` memetakan status `'l'`, jam khusus, serta pengecualian Alfa secara konsisten, dan render view `gaji/setting/index`, `attendance/index`, `attendance_record/detail` bersih tanpa error PHP.
 - **Uji HTTP Lokal (`http://localhost/mis_dev/sdmis/`)**: Akses ke `/`, `/gaji/setting`, `/attendance`, dan `/attendance_record` mengembalikan HTTP 200 (termasuk *redirect* login `auth` saat belum terautentikasi) tanpa fatal/parse PHP error.
 
+---
+
+## 🕌 Modul Pemantauan Tugas & Penggajian Marbot / OB, Live Camera Anti-Galeri, & Google Drive OAuth 2.0
+**Tanggal:** 16 Desember 2026  
+**Status:** Selesai Diimplementasikan Secara Menyeluruh (Siap Diuji Lokal & Migrasi Production)  
+
+### A. Ringkasan Fitur & Arsitektur Sesuai Kesepakatan:
+1. **Penyimpanan Foto Bukti ke Google Drive (OAuth 2.0 Native PHP — Nol Beban Disk VPS)**:
+   - Diimplementasikan melalui library pure-PHP [Google_drive_client.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/libraries/Google_drive_client.php) berbasis cURL + enkripsi AES-256-CBC untuk `client_secret` & `refresh_token`.
+   - Foto langsung di-*stream* multipart dari buffer memori PHP ke struktur subfolder otomatis `/Arsip_Tugas_SDMIS/YYYY-MM/YYYY-MM-DD_Unit/HHii_Petugas_Tugas.jpg` tanpa menulis file gambar permanen ke disk server hosting.
+2. **Kamera Real-Time Wajib Jepret (Tanpa Galeri) + Wajib Foto Sholat 5 Waktu**:
+   - Modul portal [tugas-operasional.js](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/js/tugas-operasional.js) & [tugas-operasional.css](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/css/tugas-operasional.css) hanya memakai *Live Camera Stream* (`getUserMedia` `facingMode: environment` + flip kamera depan, tanpa `<input type="file">`) dengan *auto-watermark* HTML5 Canvas & fallback GD server.
+   - Laporan **Ibadah 5 Waktu** (Subuh, Dzuhur, Ashar, Maghrib, Isya) mewajibkan bukti foto kamera langsung (sebelum/sesudah sholat) beserta pilihan Muadzin & Imam Rawatib.
+3. **Alur 4 Zona Jam & Persetujuan Laporan Telat (Tanpa WA Gateway)**:
+   - **Zona 1 (`locked_early`)**: Tombol terkunci sebelum jam mulai buka.
+   - **Zona 2 (`open`)**: Tombol aktif normal pada rentang jam tugas/sholat (`tepat_jadwal`).
+   - **Zona 3 (`open_late`)**: Melewati jam batas, tombol **tidak langsung hilang**, melainkan aktif sebagai mode **Lapor Telat** (wajib mengisi alasan telat + foto live -> masuk status `menunggu` persetujuan Admin & memicu **badge notifikasi angka kuning/merah di Topbar Header Admin** [sidenav.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/templates/sidenav.php) + [i_helper.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/helpers/i_helper.php)).
+   - **Zona 4 (`locked_expired`)**: Hari berganti / lupa lapor -> otomatis terlewat (**Rp 0**).
+   - Seluruh komponen WA Gateway dihapus dan diganti dengan *Dashboard Monitoring Real-Time Admin*, antrean ACC, ekspor PDF/Excel, serta tombol **Salin Rekap Harian (1-Klik)**.
+4. **Kalender Libur Dinamis & Skema Penggajian *Pay-Per-Task* + Kombinasi**:
+   - Skema gaji dinamis pada `m_pegawai_gaji_setting` (`reguler`, `per_pekerjaan`, `kombinasi`, beserta saklar `hitung_tunj_makan`, `hitung_bonus_presensi`, `hitung_potongan_alfa_presensi`) sehingga Marbot/OB dapat dibayar murni berdasar pekerjaan valid yang dilaporkan (`disetujui`) dan di-ACC Admin.
+   - Terintegrasi ke [Payroll_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/Payroll_model.php), [gaji/periode/detail.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/periode/detail.php), dan [Payroll_pdf.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/libraries/Payroll_pdf.php) (`Honor Tugas Marbot/OB`).
+
+### B. Daftar File Baru & Diubah:
+1. **Backend Core & Migrasi**:
+   - [Google_drive_client.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/libraries/Google_drive_client.php) *(Baru)*
+   - [Operasional_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/Operasional_model.php) *(Baru — 8 tabel `m_operasional_*` & `tx_operasional_*`, auto-migrasi + seeding unit/sholat/tugas & `m_menu` + `m_role_access`)*
+   - [Operasional_pdf.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/libraries/Operasional_pdf.php) *(Baru — generator PDF Laporan Harian & Rekap Kinerja)*
+   - [Migrate_payroll.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/Migrate_payroll.php) *(Diperbarui — memanggil `Operasional_model::ensure_operasional_schema()`)*
+2. **Controllers & Views Admin SDMIS (`operasional/*`, Topbar, & Gaji)**:
+   - [operasional/Setting.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/operasional/Setting.php) & [views/module/operasional/setting/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/operasional/setting/index.php) *(OAuth 2.0 Google Drive, Kebijakan Kamera/Approval, Unit Masjid/Sekolah, & Kalender Libur Operasional)*
+   - [operasional/Master_tugas.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/operasional/Master_tugas.php) & [views/module/operasional/master_tugas/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/operasional/master_tugas/index.php) *(Master Tugas & Tarif, Jadwal Ibadah 5 Waktu, & Penugasan Petugas/Imam)*
+   - [operasional/Monitoring.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/operasional/Monitoring.php) & [views/module/operasional/monitoring/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/operasional/monitoring/index.php)
+   - [operasional/Approval.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/operasional/Approval.php) & [views/module/operasional/approval/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/operasional/approval/index.php)
+   - [operasional/Rekap.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/operasional/Rekap.php) & [views/module/operasional/rekap/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/operasional/rekap/index.php)
+   - [i_helper.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/helpers/i_helper.php) & [sidenav.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/templates/sidenav.php) *(Notifikasi badge Topbar tugas telat menunggu ACC)*
+   - [Payroll_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/Payroll_model.php), [gaji/Karyawan.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/gaji/Karyawan.php), [gaji/karyawan/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/karyawan/index.php), [gaji/periode/detail.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/gaji/periode/detail.php), & [Payroll_pdf.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/libraries/Payroll_pdf.php)
+3. **Portal Pegawai & REST API (`presensi_webapp`)**:
+   - [Operasional_api_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/api/Operasional_api_model.php) & [Rest_post.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/api/Rest_post.php)
+   - [tugas-operasional.js](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/js/tugas-operasional.js), [tugas-operasional.css](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/css/tugas-operasional.css), & [presensi_webapp/index.html](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/index.html)
+4. **Dokumentasi**:
+   - [manual_book.md](file:///c:/xampp/htdocs/mis_dev/sdmis/manual_book.md) *(Ditambahkan Bab 14 Panduan Tugas Marbot/OB & Setup Google Drive OAuth 2.0)*
+
+### C. Catatan Status Verifikasi:
+- Seluruh file sudah melalui peninjauan konsistensi kode, penamaan kelas *case-sensitive* Linux, query terparameter, serta sanitasi XSS/CSRF OAuth state.
+- Eksekusi perintah terminal (`php -l` / uji API otomatis) tidak dijalankan langsung oleh asisten sesuai pembatasan eksekusi terminal pada mesin; perintah verifikasi sintaks & langkah uji lokal/production disertakan pada panduan respon akhir untuk dijalankan langsung oleh pengguna.
+
+

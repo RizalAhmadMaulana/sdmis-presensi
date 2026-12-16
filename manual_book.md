@@ -533,9 +533,62 @@ Bagian ini **tidak perlu dilakukan dalam penggunaan harian**. Hanya digunakan sa
 2. **Suite Diagnostik Biometrik (`/test_biometric`):**
    - Akses `https://administrasi.mentariku.org/test_biometric` untuk memeriksa kesehatan 4 komponen database, izin tulis (*writable*) folder `assets/uploaded/faces/`, status model AI, serta melakukan uji kecocokan kamera langsung terhadap wajah guru terdaftar sebelum operasional.
 3. **Persyaratan Ekstensi PHP Server (hPanel Hostinger / Server Production):**
-   - Ekstensi **`gd`** wajib aktif agar logo resmi SDMIS muncul pada kop dokumen PDF Slip Gaji & Rekapitulasi.
+   - Ekstensi **`gd`** wajib aktif agar logo resmi SDMIS muncul pada kop dokumen PDF Slip Gaji & Rekapitulasi, serta fallback *watermark* foto tugas Marbot/OB.
+   - Ekstensi **`curl`** dan **`openssl`** wajib aktif untuk otorisasi OAuth 2.0, *streaming upload* ke Google Drive API v3, serta enkripsi token AES-256-CBC.
    - Ekstensi **`zip`** dianjurkan aktif untuk pembuatan file Excel `.xlsx` *(sistem juga dilengkapi fallback pure-PHP apabila ekstensi `zip` sedang tidak aktif)*.
    - Folder `assets/uploaded/faces/`, `assets/uploaded/users/`, dan `application/cache/` harus memiliki izin tulis (*writable*).
+
+---
+
+## 🕌 Bab 14: Pemantauan Tugas Marbot & OB, Kamera Real-Time Google Drive, & Gaji Per Pekerjaan
+
+Modul **Tugas Marbot & OB** mengintegrasikan pemantauan tugas kebersihan/operasional harian, pelaporan **Ibadah 5 Waktu** (Muadzin & Imam Rawatib), arsip foto *real-time* langsung ke **Google Drive** (0 byte tersimpan permanen di disk VPS/Hosting), alur persetujuan laporan telat oleh Admin, serta perhitungan gaji dinamis skema ***Pay-Per-Task* (`per_pekerjaan`)** dan **`kombinasi`**. Seluruh alur berjalan penuh pada sistem SDMIS & Portal TemanMIS **tanpa ketergantungan WA Gateway**.
+
+### 14.1 Setup Awal Google Drive OAuth 2.0 (Sekali Saja)
+Agar foto bukti tugas Marbot & OB tersimpan rapi di Google Drive sekolah/masjid tanpa membebani kapasitas hosting:
+1. Buka [Google Cloud Console](https://console.cloud.google.com/) dan buat/pilih Project (misalnya `SDMIS Drive Storage`).
+2. Aktifkan **Google Drive API** pada menu **APIs & Services -> Library**.
+3. Pada **Google Auth Platform / OAuth Consent Screen**, pilih tipe *External* (tambahkan akun Google admin/pengelola sebagai *Test User* jika aplikasi belum dipublish ke status Production, atau publish aplikasi agar *refresh token* tidak kedaluwarsa tiap 7 hari).
+4. Buat kredensial **OAuth 2.0 Client ID** tipe **Web Application**:
+   - **Authorized redirect URIs (Production):** `https://administrasi.mentariku.org/operasional/setting/gdrive_callback`
+   - **Authorized redirect URIs (Local XAMPP, opsional):** `http://localhost/mis_dev/sdmis/operasional/setting/gdrive_callback`
+5. Masuk ke Portal Admin **Tugas Marbot & OB -> Pengaturan Drive & Unit** (`operasional/setting/`):
+   - Masukkan **Google Client ID**, **Client Secret**, dan nama folder root Drive (bawaan: `Arsip_Tugas_SDMIS`). Klik **Simpan Kredensial**.
+   - Klik tombol **Hubungkan Google Drive**, login dengan akun Google penyimpanan arsip sekolah/masjid, dan izinkan akses (`drive.file` & `userinfo.email`).
+   - Klik **Tes Koneksi Drive** untuk memastikan status **Terhubung** dan kuota Drive terbaca.
+   - Foto otomatis tersusun ke folder `/Arsip_Tugas_SDMIS/<YYYY-MM>/<YYYY-MM-DD>_<Slug_Unit>/<HHii>_<Petugas>_<Tugas>.jpg`.
+
+### 14.2 Konfigurasi Unit, Kebijakan Portal, Kalender, & Master Tugas
+1. **Pengaturan Drive & Unit (`operasional/setting/`)**:
+   - **Kebijakan Kamera, Approval & Portal**: Atur mode persetujuan tugas tepat waktu (`auto_approve` atau `manual_approve`), batas akhir lapor harian (bawaan `23:59`), aktif/nonaktif *watermark* otomatis, lebar maks gambar & kualitas JPEG, visibilitas estimasi honor di portal pegawai, serta izin tambah **Custom Tugas**.
+   - **Unit Operasional**: Kelola unit lokasi kerja (bawaan tersedia *Masjid Al Mahabbah* dengan Ibadah 5 Waktu aktif, dan *Area Sekolah SD & PAUD MIS*), hari aktif unit, serta pilihan apakah unit mengikuti kalender libur sekolah SDMIS.
+   - **Kalender Libur & Jam Khusus Operasional**: Atur tanggal libur atau jam khusus spesifik per unit atau per petugas (misalnya libur shift individu atau jam masuk khusus Ramadan/ujian).
+2. **Master Tugas & Jadwal (`operasional/master_tugas/`)**:
+   - **Tab Tugas Kebersihan & Tarif**: Tambah/ubah tugas harian atau mingguan per unit, target peran (`marbot`, `ob`, `semua`), jam buka-tutup, menit toleransi telat, batas akhir lapor telat, kebijakan lewat jam (`izinkan_telat_acc` atau `kunci_hangus`), **Tarif Honor Tepat Waktu**, dan **Tarif Honor Telat**.
+   - **Tab Jadwal & Tarif Ibadah 5 Waktu**: Atur jam buka-tutup, toleransi, kebijakan lewat jam, kebijakan foto (bawaan `wajib_foto`), dan tarif honor untuk **Subuh, Dzuhur, Ashar, Maghrib, & Isya**.
+   - **Tab Penugasan Petugas & Imam**: Daftarkan pegawai dari `m_pegawai` sebagai `marbot`, `ob`, atau `keduanya` beserta unit kerjanya, serta tambahkan daftar **Master Imam** (pegawai internal maupun ustadz eksternal).
+
+### 14.3 Pengaturan Skema Gaji *Pay-Per-Task* (`per_pekerjaan`)
+Pada menu **Penggajian -> Master Gaji & Rekening** (`gaji/karyawan/`), Admin dapat mengatur kolom **Skema Gaji** untuk setiap petugas Marbot/OB:
+- **Reguler**: Perhitungan gaji pokok, tunjangan, bonus kedisiplinan, & potongan presensi standar SDMIS.
+- **Per Pekerjaan (*Pay-Per-Task*)**: Sistem otomatis mematikan komponen gaji tetap/tunjangan makan/bonus/potongan alfa presensi reguler *(dapat dikustomisasi lewat saklar komponen)*; penghasilan bersih bersumber dari total **Honor Tugas & Ibadah Valid (`disetujui`)** pada periode terkait. Tugas yang terlewat atau ditolak bernilai **Rp 0**.
+- **Kombinasi**: Menggabungkan komponen gaji pokok/tunjangan dengan tambahan **Honor Tugas Marbot/OB** di Slip Gaji A5 dan Rekapitulasi Penggajian.
+
+### 14.4 Alur Kerja Petugas di Portal `https://presensi.administrasi.mentariku.org/`
+1. Petugas login menggunakan akun masing-masing *(1 HP per petugas)*. Kartu **Tugas Harian Marbot / OB** pada halaman Beranda hanya muncul untuk pegawai yang sudah didaftarkan pada menu **Penugasan Petugas**.
+2. **4 Zona Waktu Pengerjaan (WIB)**:
+   - **Terkunci (Belum Waktunya)**: Tombol dikunci hingga waktu tugas/sholat dibuka (`jam_mulai`).
+   - **Aktif Tepat Jadwal**: Tombol terbuka; petugas menjepret bukti foto secara langsung.
+   - **Lapor Telat (Lewat Jam Batas)**: Jika kebijakan adalah `izinkan_telat_acc` dan belum melewati `batas_akhir_telat`, tombol tetap dapat diklik sebagai **Lapor Telat**. Petugas wajib mengisi alasan keterlambatan serta melampirkan foto langsung untuk masuk ke antrean **Persetujuan Admin** *(honor menunggu ACC)*.
+   - **Terlewat (Hangus)**: Melewati batas harian / berganti hari tanpa laporan -> bernilai **Rp 0**.
+3. **Kamera Real-Time Tanpa Galeri & Wajib Foto Ibadah 5 Waktu**:
+   - Aplikasi membuka stream kamera perangkat secara langsung (disertai tombol balik kamera depan/belakang) dan menempelkan *watermark* otomatis (Unit, Tanggal/Jam WIB, Nama Petugas, Judul Tugas, serta penanda `[TELAT]` jika terlambat). Tidak ada tombol pilih file dari galeri.
+   - Untuk **Ibadah 5 Waktu**, petugas wajib memilih **Muadzin**, **Imam Rawatib**, dan mengambil foto langsung (sebelum/sesudah sholat) sebagai bukti sah.
+
+### 14.5 Monitoring Harian, Persetujuan Admin, & Rekap Laporan
+- **Monitoring Harian (`operasional/monitoring/`)**: Lihat progres Ibadah 5 Waktu & Kebersihan per tanggal dan unit, buka bukti foto langsung di Google Drive, ekspor PDF Harian, atau klik **Salin Rekap Harian** untuk dibagikan manual secara ringkas.
+- **Persetujuan Tugas Telat (`operasional/approval/`)**: Topbar Header Admin menampilkan lencana (*badge*) jumlah laporan telat yang menunggu ACC (`Tugas Telat Marbot & OB`). Admin dapat meninjau alasan & bukti foto Google Drive lalu menyetujui (**Tarif Penuh** atau **Tarif Telat**), menolak (**Rp 0**), atau menyetujui banyak data sekaligus (*Bulk Approve*).
+- **Rekap & Kinerja Tugas (`operasional/rekap/`)**: Pantau rekap ketepatan waktu dan akumulasi honor per petugas dalam rentang tanggal serta ekspor ke **PDF** maupun **Excel `.xlsx`**.
 
 ---
 

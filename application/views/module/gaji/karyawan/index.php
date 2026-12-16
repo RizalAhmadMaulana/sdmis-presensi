@@ -152,6 +152,11 @@
                 <?php } else { ?>
                   <span class="badge bg-secondary px-2 py-1"><i class="ti ti-user me-1"></i> Karyawan</span>
                 <?php } ?>
+                <?php if (isset($row['skema_gaji']) && $row['skema_gaji'] === 'per_pekerjaan') { ?>
+                  <div class="mt-1"><span class="badge bg-label-success" style="font-size:10px;"><i class="ti ti-checklist me-1"></i>Per Pekerjaan</span></div>
+                <?php } elseif (isset($row['skema_gaji']) && $row['skema_gaji'] === 'kombinasi') { ?>
+                  <div class="mt-1"><span class="badge bg-label-warning" style="font-size:10px;"><i class="ti ti-layers-intersect me-1"></i>Kombinasi Tugas</span></div>
+                <?php } ?>
               </td>
 
               <!-- 4. Tugas & Jabatan -->
@@ -210,6 +215,10 @@
                         data-nama="<?=htmlspecialchars($row['nama_pegawai']);?>"
                         data-idpeg="<?=$row['id_pegawai'];?>"
                         data-status="<?=$row['status_kepegawaian'];?>"
+                        data-skema="<?=htmlspecialchars($row['skema_gaji'] ?? 'reguler');?>"
+                        data-hmakan="<?=$row['hitung_tunj_makan'] ?? 'y';?>"
+                        data-hbonus="<?=$row['hitung_bonus_presensi'] ?? 'y';?>"
+                        data-halfa="<?=$row['hitung_potongan_alfa_presensi'] ?? 'y';?>"
                         data-wali="<?=$row['is_wali_kelas'];?>"
                         data-jabatan="<?=htmlspecialchars(!empty($row['nama_jabatan_struktural']) ? $row['nama_jabatan_struktural'] : '');?>"
                         data-tunjab="<?=$row['nominal_tunj_struktural'];?>"
@@ -329,6 +338,39 @@
                   </div>
                   <div class="form-text small">Tunjangan tambahan rutin jika ada.</div>
                 </div>
+
+                <!-- Skema Gaji & Aturan Komponen (Reguler vs Per-Pekerjaan Marbot/OB) -->
+                <div class="col-12 mt-3 pt-2 border-top">
+                  <label class="form-label fw-bold text-success" for="edit_skema_gaji">
+                    <i class="ti ti-checklist me-1"></i> Skema Hitung Gaji (Khusus Marbot/OB vs Reguler)
+                  </label>
+                  <select class="form-select" id="edit_skema_gaji" name="skema_gaji" onchange="applySkemaPreset()">
+                    <option value="reguler">Reguler (Gaji Pokok + Presensi &amp; Tunjangan Standar)</option>
+                    <option value="per_pekerjaan">Per Pekerjaan / Pay-Per-Task (Dibayar Berdasarkan Laporan Tugas/Sholat Sah)</option>
+                    <option value="kombinasi">Kombinasi (Gaji Pokok + Tambahan Honor Pekerjaan Tugas)</option>
+                  </select>
+                </div>
+                <div class="col-md-4 col-12">
+                  <label class="form-label small fw-bold" for="edit_hitung_tunj_makan">Hitung Uang Makan?</label>
+                  <select class="form-select form-select-sm" id="edit_hitung_tunj_makan" name="hitung_tunj_makan">
+                    <option value="y">Ya, Hitung Uang Makan</option>
+                    <option value="n">Tidak (Rp 0)</option>
+                  </select>
+                </div>
+                <div class="col-md-4 col-12">
+                  <label class="form-label small fw-bold" for="edit_hitung_bonus_presensi">Hitung Bonus 2-Tier?</label>
+                  <select class="form-select form-select-sm" id="edit_hitung_bonus_presensi" name="hitung_bonus_presensi">
+                    <option value="y">Ya, Hitung Bonus 2-Tier</option>
+                    <option value="n">Tidak (Rp 0)</option>
+                  </select>
+                </div>
+                <div class="col-md-4 col-12">
+                  <label class="form-label small fw-bold" for="edit_hitung_potongan_alfa_presensi">Potongan Alfa Presensi?</label>
+                  <select class="form-select form-select-sm" id="edit_hitung_potongan_alfa_presensi" name="hitung_potongan_alfa_presensi">
+                    <option value="y">Ya, Terapkan Denda Alfa/Telat</option>
+                    <option value="n">Tidak (Bebas Denda Presensi)</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -423,6 +465,10 @@ document.addEventListener('DOMContentLoaded', function() {
       document.getElementById('modal_masa_kerja').textContent = masakerja;
 
       document.getElementById('edit_status_kepegawaian').value = status || 'gty';
+      document.getElementById('edit_skema_gaji').value = this.getAttribute('data-skema') || 'reguler';
+      document.getElementById('edit_hitung_tunj_makan').value = this.getAttribute('data-hmakan') || 'y';
+      document.getElementById('edit_hitung_bonus_presensi').value = this.getAttribute('data-hbonus') || 'y';
+      document.getElementById('edit_hitung_potongan_alfa_presensi').value = this.getAttribute('data-halfa') || 'y';
       document.getElementById('edit_is_wali_kelas').value = wali || 'n';
       document.getElementById('edit_nama_jabatan_struktural').value = jabatan || '';
       document.getElementById('edit_nominal_tunj_struktural').value = tunjab || 0;
@@ -440,4 +486,14 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   });
 });
+
+function applySkemaPreset() {
+  var skema = document.getElementById('edit_skema_gaji').value;
+  if (skema === 'per_pekerjaan') {
+    document.getElementById('edit_gaji_pokok_nominal').value = 0;
+    document.getElementById('edit_hitung_tunj_makan').value = 'n';
+    document.getElementById('edit_hitung_bonus_presensi').value = 'n';
+    document.getElementById('edit_hitung_potongan_alfa_presensi').value = 'n';
+  }
+}
 </script>

@@ -223,12 +223,16 @@
                   <div class="small text-muted"><?=$r['hari_hadir_presensi'];?> x tarif</div>
                 </td>
 
-                <!-- Honor Ekstra -->
+                <!-- Honor Ekstra & Operasional Marbot/OB -->
                 <td>
                   <?php if ($r['honor_ekstra_lunas'] > 0) { ?>
                     <div class="fw-bold text-success">Rp <?=number_format($r['honor_ekstra_lunas'], 0, ',', '.');?></div>
-                    <div class="small text-muted">Siswa Lunas</div>
-                  <?php } else { ?>
+                    <div class="small text-muted">Ekstra Lunas</div>
+                  <?php } ?>
+                  <?php if (!empty($r['honor_operasional']) && (float)$r['honor_operasional'] > 0) { ?>
+                    <div class="fw-bold text-primary mt-1">Rp <?=number_format($r['honor_operasional'], 0, ',', '.');?></div>
+                    <div class="small text-muted">Tugas Marbot/OB (<?=(int)($r['jumlah_tugas_valid'] ?? 0);?> giat)</div>
+                  <?php } elseif ($r['honor_ekstra_lunas'] <= 0) { ?>
                     <span class="text-muted small">-</span>
                   <?php } ?>
                   <?php if ($r['honor_ekstra_pending'] > 0) { ?>

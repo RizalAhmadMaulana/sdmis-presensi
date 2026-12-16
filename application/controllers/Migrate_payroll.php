@@ -1036,6 +1036,17 @@ class Migrate_payroll extends CI_Controller {
             $logs[] = ['step' => 'Pembersihan Data Uji Ekstra', 'detail' => 'Tidak ada baris siswa salah-tipe di `tx_ekstra_siswa`.', 'status' => 'info'];
         }
 
+        // =============================================================
+        // STEP 14: Migrasi Modul Tugas Marbot & OB + Google Drive + Pay-Per-Task
+        // =============================================================
+        $this->load->model('Operasional_model', 'operasional_mig');
+        if ($this->operasional_mig->ensure_operasional_schema()) {
+            $logs[] = ['step' => 'Modul Tugas Marbot & OB', 'detail' => 'Seluruh 8 tabel operasional (unit, tugas, jadwal sholat, petugas, kalender, log tugas/ibadah), kolom Pay-Per-Task gaji, serta menu Tugas Marbot & OB siap digunakan.', 'status' => 'success'];
+        } else {
+            $is_all_success = false;
+            $logs[] = ['step' => 'Modul Tugas Marbot & OB', 'detail' => 'Gagal menyiapkan skema modul Tugas Marbot & OB.', 'status' => 'danger'];
+        }
+
         // Tampilkan Laporan HTML Migrasi
         $this->_render_ui($logs, $is_all_success, $host_name, $db_name, $is_local);
     }

@@ -12,6 +12,7 @@ class Payroll_model extends CI_Model {
         parent::__construct();
         $this->load->database();
         $this->load->model('Schedule_model', 'schedule');
+        $this->load->model('Operasional_model', 'operasional');
     }
 
     // =========================================================================
@@ -562,8 +563,11 @@ class Payroll_model extends CI_Model {
         $tgl_akhir = $periode['tanggal_akhir'];
 
         // 2. Ambil Profil Pegawai & Setting Gaji (kolom eksplisit agar pegawai_id tidak tertimpa NULL)
+        $this->operasional->ensure_operasional_schema();
         $pegawai = $this->db->query("SELECT a.pegawai_id, a.id_pegawai, a.nama_pegawai, a.tanggal_mulai_kerja,
-                                            b.status_kepegawaian, b.is_wali_kelas, b.nama_jabatan_struktural,
+                                            b.status_kepegawaian, b.skema_gaji, b.hitung_tunj_makan,
+                                            b.hitung_bonus_presensi, b.hitung_potongan_alfa_presensi,
+                                            b.is_wali_kelas, b.nama_jabatan_struktural,
                                             b.nominal_tunj_struktural, b.gaji_pokok_nominal, b.tunj_khusus_tetap,
                                             b.nama_bank, b.nomor_rekening, b.nama_pemilik_rekening, b.customer_reff
                                      FROM m_pegawai a
@@ -573,8 +577,15 @@ class Payroll_model extends CI_Model {
             return false;
         }
 
+        $skema_gaji = isset($pegawai['skema_gaji']) && $pegawai['skema_gaji'] !== '' ? $pegawai['skema_gaji'] : 'reguler';
+        $pakai_makan = !isset($pegawai['hitung_tunj_makan']) || $pegawai['hitung_tunj_makan'] !== 'n';
+        $pakai_bonus = !isset($pegawai['hitung_bonus_presensi']) || $pegawai['hitung_bonus_presensi'] !== 'n';
+        $pakai_pot_alfa = !isset($pegawai['hitung_potongan_alfa_presensi']) || $pegawai['hitung_potongan_alfa_presensi'] !== 'n';
+
         // Komponen Gaji Pokok
-        $gaji_pokok = isset($pegawai['gaji_pokok_nominal']) ? (float)$pegawai['gaji_pokok_nominal'] : 500000.00;
+        $gaji_pokok = isset($pegawai['gaji_pokok_nominal'])
+            ? (float)$pegawai['gaji_pokok_nominal']
+            : ($skema_gaji === 'per_pekerjaan' ? 0.00 : 500000.00);
         $status_pegawai = isset($pegawai['status_kepegawaian']) ? $pegawai['status_kepegawaian'] : 'gty';
 
         // 3. Kalkulasi Masa Kerja & Tunjangan Masa Kerja
@@ -592,18 +603,24 @@ class Payroll_model extends CI_Model {
         // 6. Kalkulasi Presensi Biometrik 2-Tier & Sanksi Kedisiplinan Dinamis
         $data_presensi = $this->hitung_presensi_pegawai($pegawai_id, $tgl_awal, $tgl_akhir);
         $hari_hadir = $data_presensi['hari_hadir'];
-        $bonus_tier1 = $data_presensi['nominal_bonus_tier1'];
-        $bonus_tier2 = $data_presensi['nominal_bonus_tier2'];
-        $total_tunj_presensi = $data_presensi['total_bonus_presensi'];
-        $potongan_kedisiplinan = isset($data_presensi['potongan_kedisiplinan']) ? (float)$data_presensi['potongan_kedisiplinan'] : 0.00;
+        $bonus_tier1 = $pakai_bonus ? $data_presensi['nominal_bonus_tier1'] : 0.00;
+        $bonus_tier2 = $pakai_bonus ? $data_presensi['nominal_bonus_tier2'] : 0.00;
+        $total_tunj_presensi = $pakai_bonus ? $data_presensi['total_bonus_presensi'] : 0.00;
+        $potongan_kedisiplinan = $pakai_pot_alfa && isset($data_presensi['potongan_kedisiplinan']) ? (float)$data_presensi['potongan_kedisiplinan'] : 0.00;
 
         // 7. Kalkulasi Tunjangan Makan
-        $tunj_makan = $this->hitung_tunjangan_makan($hari_hadir, $tahun_kerja);
+        $tunj_makan = $pakai_makan ? $this->hitung_tunjangan_makan($hari_hadir, $tahun_kerja) : 0.00;
 
-        // 8. Kalkulasi Honor Ekstrakurikuler
+        // 8. Kalkulasi Honor Ekstrakurikuler & Honor Tugas Operasional (Marbot / OB)
         $data_ekstra = $this->hitung_honor_ekstra_pegawai($pegawai_id, $bulan, $tahun);
         $honor_ekstra_lunas = $data_ekstra['total_honor_lunas'];
         $honor_ekstra_pending = $data_ekstra['total_honor_pending'];
+
+        $data_operasional = $this->operasional->hitung_honor_operasional_periode($pegawai_id, $tgl_awal, $tgl_akhir);
+        $jumlah_tugas_valid = (int)$data_operasional['jumlah_tugas_valid'];
+        $honor_operasional  = ($skema_gaji === 'per_pekerjaan' || $skema_gaji === 'kombinasi')
+            ? (float)$data_operasional['total_honor_valid']
+            : 0.00;
 
         // 9. Ambil Penyesuaian Manual (Talangan, Transport, Kasbon, dll)
         $q_gaji_lama = $this->db->query("SELECT gaji_id FROM tx_gaji_karyawan WHERE periode_id = ? AND pegawai_id = ?", [$periode_id, $pegawai_id])->row_array();
@@ -643,6 +660,7 @@ class Payroll_model extends CI_Model {
                                    $tunj_makan +
                                    $total_tunj_presensi +
                                    $honor_ekstra_lunas +
+                                   $honor_operasional +
                                    $tunj_kesetaraan +
                                    $tunj_transport +
                                    $apresiasi_sertifikasi +
@@ -677,6 +695,9 @@ class Payroll_model extends CI_Model {
             'total_tunj_presensi'     => $total_tunj_presensi,
             'honor_ekstra_lunas'      => $honor_ekstra_lunas,
             'honor_ekstra_pending'    => $honor_ekstra_pending,
+            'jumlah_tugas_valid'      => $jumlah_tugas_valid,
+            'honor_operasional'       => $honor_operasional,
+            'skema_gaji'              => $skema_gaji,
             'tunj_kesetaraan'         => $tunj_kesetaraan,
             'tunj_transport'          => $tunj_transport,
             'apresiasi_sertifikasi'   => $apresiasi_sertifikasi,
@@ -750,6 +771,8 @@ class Payroll_model extends CI_Model {
                     'total_tunj_presensi'     => $res['total_tunj_presensi'],
                     'honor_ekstra_lunas'      => $res['honor_ekstra_lunas'],
                     'honor_ekstra_pending'    => $res['honor_ekstra_pending'],
+                    'jumlah_tugas_valid'      => $res['jumlah_tugas_valid'],
+                    'honor_operasional'       => $res['honor_operasional'],
                     'tunj_kesetaraan'         => $res['tunj_kesetaraan'],
                     'tunj_transport'          => $res['tunj_transport'],
                     'apresiasi_sertifikasi'   => $res['apresiasi_sertifikasi'],
@@ -1008,10 +1031,15 @@ class Payroll_model extends CI_Model {
      * @return array
      */
     public function get_list_pegawai_gaji() {
+        $this->operasional->ensure_operasional_schema();
         $sql = "SELECT a.pegawai_id, a.id_pegawai, a.nama_pegawai, a.nomor_pegawai, 
                        a.tanggal_mulai_kerja, a.is_status,
                        b.id as setting_id, 
                        COALESCE(b.status_kepegawaian, 'gty') as status_kepegawaian, 
+                       COALESCE(b.skema_gaji, 'reguler') as skema_gaji,
+                       COALESCE(b.hitung_tunj_makan, 'y') as hitung_tunj_makan,
+                       COALESCE(b.hitung_bonus_presensi, 'y') as hitung_bonus_presensi,
+                       COALESCE(b.hitung_potongan_alfa_presensi, 'y') as hitung_potongan_alfa_presensi,
                        COALESCE(b.is_wali_kelas, 'n') as is_wali_kelas, 
                        b.nama_jabatan_struktural,
                        COALESCE(b.nominal_tunj_struktural, 0.00) as nominal_tunj_struktural, 
@@ -1043,10 +1071,15 @@ class Payroll_model extends CI_Model {
      * @return array|bool
      */
     public function get_pegawai_gaji_by_id($pegawai_id) {
+        $this->operasional->ensure_operasional_schema();
         $sql = "SELECT a.pegawai_id, a.id_pegawai, a.nama_pegawai, a.nomor_pegawai, 
                        a.tanggal_mulai_kerja, a.is_status,
                        b.id as setting_id, 
                        COALESCE(b.status_kepegawaian, 'gty') as status_kepegawaian, 
+                       COALESCE(b.skema_gaji, 'reguler') as skema_gaji,
+                       COALESCE(b.hitung_tunj_makan, 'y') as hitung_tunj_makan,
+                       COALESCE(b.hitung_bonus_presensi, 'y') as hitung_bonus_presensi,
+                       COALESCE(b.hitung_potongan_alfa_presensi, 'y') as hitung_potongan_alfa_presensi,
                        COALESCE(b.is_wali_kelas, 'n') as is_wali_kelas, 
                        b.nama_jabatan_struktural,
                        COALESCE(b.nominal_tunj_struktural, 0.00) as nominal_tunj_struktural, 
@@ -1767,7 +1800,7 @@ class Payroll_model extends CI_Model {
     public function get_rincian_gaji_periode($periode_id) {
         $sql = "SELECT a.*, 
                        b.id_pegawai, b.nama_pegawai, b.email_pegawai as email, b.nomor_pegawai, b.tanggal_mulai_kerja,
-                       c.status_kepegawaian, c.is_wali_kelas, c.nama_jabatan_struktural,
+                       c.status_kepegawaian, COALESCE(c.skema_gaji, 'reguler') as skema_gaji, c.is_wali_kelas, c.nama_jabatan_struktural,
                        c.nama_bank, c.nomor_rekening, c.nama_pemilik_rekening, c.customer_reff
                 FROM tx_gaji_karyawan a
                 JOIN m_pegawai b ON a.pegawai_id = b.pegawai_id
@@ -1791,7 +1824,7 @@ class Payroll_model extends CI_Model {
     public function get_gaji_karyawan_by_id($gaji_id) {
         $sql = "SELECT a.*, 
                        b.id_pegawai, b.nama_pegawai, b.email_pegawai as email, b.nomor_pegawai, b.tanggal_mulai_kerja,
-                       c.status_kepegawaian, c.is_wali_kelas, c.nama_jabatan_struktural,
+                       c.status_kepegawaian, COALESCE(c.skema_gaji, 'reguler') as skema_gaji, c.is_wali_kelas, c.nama_jabatan_struktural,
                        c.nama_bank, c.nomor_rekening, c.nama_pemilik_rekening, c.customer_reff,
                        d.nama_periode, d.bulan, d.tahun, d.tanggal_awal, d.tanggal_akhir
                 FROM tx_gaji_karyawan a
@@ -1889,6 +1922,7 @@ class Payroll_model extends CI_Model {
                                    (float)$gaji['tunj_makan'] +
                                    (float)$gaji['total_tunj_presensi'] +
                                    (float)$gaji['honor_ekstra_lunas'] +
+                                   (isset($gaji['honor_operasional']) ? (float)$gaji['honor_operasional'] : 0.00) +
                                    $kesetaraan +
                                    $transport +
                                    $apresiasi +
@@ -1948,6 +1982,7 @@ class Payroll_model extends CI_Model {
             'total_tunj_presensi'     => 0.00,
             'honor_ekstra_lunas'      => 0.00,
             'honor_ekstra_pending'    => 0.00,
+            'honor_operasional'       => 0.00,
             'tunj_kesetaraan'         => 0.00,
             'tunj_transport'          => 0.00,
             'apresiasi_sertifikasi'   => 0.00,
@@ -1994,6 +2029,7 @@ class Payroll_model extends CI_Model {
             $totals['total_tunj_presensi']     += (float)$r['total_tunj_presensi'];
             $totals['honor_ekstra_lunas']      += (float)$r['honor_ekstra_lunas'];
             $totals['honor_ekstra_pending']    += (float)$r['honor_ekstra_pending'];
+            $totals['honor_operasional']       += isset($r['honor_operasional']) ? (float)$r['honor_operasional'] : 0.00;
             $totals['tunj_kesetaraan']         += (float)$r['tunj_kesetaraan'];
             $totals['tunj_transport']          += (float)$r['tunj_transport'];
             $totals['apresiasi_sertifikasi']   += (float)$r['apresiasi_sertifikasi'];
