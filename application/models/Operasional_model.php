@@ -408,6 +408,16 @@ class Operasional_model extends CI_Model {
                 $this->_grant_menu_role_if_missing(1, $sm_id);
             }
         }
+
+        $CI = get_instance();
+        if (isset($CI->menu) && method_exists($CI->menu, 'ensureSidebarOrder')) {
+            $CI->menu->ensureSidebarOrder();
+        } else {
+            $CI->load->model('user/menu_model', 'op_menu_sync');
+            if (method_exists($CI->op_menu_sync, 'ensureSidebarOrder')) {
+                $CI->op_menu_sync->ensureSidebarOrder();
+            }
+        }
     }
 
     private function _grant_menu_role_if_missing($role_id, $menu_id) {

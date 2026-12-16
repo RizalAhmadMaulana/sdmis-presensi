@@ -1047,6 +1047,16 @@ class Migrate_payroll extends CI_Controller {
             $logs[] = ['step' => 'Modul Tugas Marbot & OB', 'detail' => 'Gagal menyiapkan skema modul Tugas Marbot & OB.', 'status' => 'danger'];
         }
 
+        // =============================================================
+        // STEP 15: Sinkronisasi Urutan Menu Sidebar (Karyawan -> Penggajian -> Tugas Marbot & OB)
+        // =============================================================
+        $this->load->model('user/menu_model', 'menu_mig');
+        if (method_exists($this->menu_mig, 'ensureSidebarOrder') && $this->menu_mig->ensureSidebarOrder()) {
+            $logs[] = ['step' => 'Urutan Menu Sidebar', 'detail' => 'Urutan menu sidebar disinkronkan: Karyawan -> Penggajian -> Tugas Marbot & OB.', 'status' => 'success'];
+        } else {
+            $logs[] = ['step' => 'Urutan Menu Sidebar', 'detail' => 'Urutan menu sidebar sudah sesuai atau dilewati.', 'status' => 'info'];
+        }
+
         // Tampilkan Laporan HTML Migrasi
         $this->_render_ui($logs, $is_all_success, $host_name, $db_name, $is_local);
     }

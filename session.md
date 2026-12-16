@@ -1787,4 +1787,20 @@ Pada skema sebelumnya, seluruh cabang ekstra dicampur dalam 1 checklist nama sis
 - Seluruh file sudah melalui peninjauan konsistensi kode, penamaan kelas *case-sensitive* Linux, query terparameter, serta sanitasi XSS/CSRF OAuth state.
 - Eksekusi perintah terminal (`php -l` / uji API otomatis) tidak dijalankan langsung oleh asisten sesuai pembatasan eksekusi terminal pada mesin; perintah verifikasi sintaks & langkah uji lokal/production disertakan pada panduan respon akhir untuk dijalankan langsung oleh pengguna.
 
+---
+
+## 🛠️ Perbaikan Topbar Icon Duplikat & Urutan Menu Sidebar Admin
+**Tanggal:** 16 Desember 2026  
+**Status:** Selesai Diperbarui
+
+### A. Rincian Perubahan:
+1. **Penghapusan Duplikasi Ikon Persetujuan Tugas Telat di Header Topbar ([sidenav.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/templates/sidenav.php))**:
+   - Menghapus blok duplikat pertama `<!-- Waiting Tugas Telat Marbot/OB -->` (`ti-clipboard-check`) yang sempat tampil ganda mengapit ikon Request Izin (`ti-calendar-plus`).
+   - Memperbaiki komentar penutup stray `<!--/ Request Izin -->` menjadi komentar pembuka `<!-- Request Izin -->`, sehingga topbar kini hanya menampilkan **1 ikon** Persetujuan Tugas Telat Marbot & OB setelah Request Izin.
+2. **Penataan Urutan Menu Sidebar (`Karyawan` -> `Penggajian` -> `Tugas Marbot & OB`)**:
+   - Menambahkan method idempoten `ensureSidebarOrder()` pada [Menu_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/Menu_model.php) dan memperbarui klausa pengurutan `ORDER BY urutan ASC, menu_id ASC` pada `showMenu()`.
+   - Saat ini `Penggajian` dan `Tugas Marbot & OB` tetap menjadi menu induk terpisah pada sidebar dan otomatis disusun berurutan **tepat di bawah `Karyawan`** (di atas `Lokasi Kehadiran`, `Pola Kerja`, dst.), hanya melakukan update DB `m_menu.urutan` satu kali apabila susunan belum sesuai.
+   - Menghubungkan sinkronisasi urutan ini di [Operasional_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/Operasional_model.php) (`ensure_operasional_menus()`) dan menambahkan **STEP 15** pada [Migrate_payroll.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/Migrate_payroll.php).
+
+
 

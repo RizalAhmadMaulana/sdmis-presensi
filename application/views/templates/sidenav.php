@@ -110,60 +110,7 @@
                 </li>
                 <!--/ Waiting Absen -->
 
-                <!--/ Request Izin -->
-
-                <!-- Waiting Tugas Telat Marbot/OB -->
-                <li class="nav-item dropdown-notifications navbar-dropdown dropdown me-3 me-xl-1">
-                  <a
-                    class="nav-link dropdown-toggle hide-arrow"
-                    href="javascript:void(0);"
-                    data-bs-toggle="dropdown"
-                    data-bs-auto-close="outside"
-                    aria-expanded="false"
-                    title="Persetujuan Tugas Telat Marbot & OB">
-                    <i class="ti ti-clipboard-check ti-md"></i>
-                    <span class="badge bg-warning rounded-pill badge-notifications"><?=$count_op_pending['num'];?></span>
-                  </a>
-                  <ul class="dropdown-menu dropdown-menu-end py-0">
-                    <li class="dropdown-menu-header border-bottom">
-                      <div class="dropdown-header d-flex align-items-center py-3">
-                        <h5 class="text-body mb-0 me-auto">Tugas Telat Marbot &amp; OB</h5>
-                        <span class="badge bg-label-warning"><?=$count_op_pending['num'];?></span>
-                      </div>
-                    </li>
-                    <li class="dropdown-notifications-list scrollable-container">
-                      <ul class="list-group list-group-flush">
-                        <?php if (empty($count_op_pending['result'])) : ?>
-                          <li class="list-group-item text-center text-muted small py-3">Tidak ada tugas menunggu ACC.</li>
-                        <?php endif; ?>
-                        <?php foreach ($count_op_pending['result'] as $op_row) : ?>
-                        <li class="list-group-item list-group-item-action dropdown-notifications-item marked-as-read">
-                          <a href="<?=base_url('operasional/approval');?>" class="d-flex text-decoration-none">
-                            <div class="flex-shrink-0 me-3">
-                              <div class="avatar">
-                                <span class="avatar-initial rounded-circle bg-label-warning"><i class="ti ti-clock-exclamation"></i></span>
-                              </div>
-                            </div>
-                            <div class="flex-grow-1">
-                              <h6 class="mb-1 text-dark"><?=htmlspecialchars($op_row['nama_pegawai']);?></h6>
-                              <p class="mb-0 ft-12 text-muted"><?=htmlspecialchars($op_row['judul']);?> <?=$op_row['status_waktu']==='terlambat' ? '(Telat +'.(int)$op_row['menit_terlambat'].' mnt)' : '';?></p>
-                              <small class="text-muted"><?=htmlspecialchars($op_row['tanggal']);?></small>
-                            </div>
-                          </a>
-                        </li>
-                        <?php endforeach; ?>
-                      </ul>
-                    </li>
-                    <li class="dropdown-menu-footer border-top">
-                      <a
-                        href="<?=base_url('operasional/approval');?>"
-                        class="dropdown-item d-flex justify-content-center text-primary p-2 h-px-40 mb-1 align-items-center">
-                        Lihat Semua Antrean ACC
-                      </a>
-                    </li>
-                  </ul>
-                </li>
-                <!--/ Waiting Tugas Telat Marbot/OB -->
+                <!-- Request Izin -->
                 <li class="nav-item dropdown-notifications navbar-dropdown dropdown me-3 me-xl-1">
                   <a
                     class="nav-link dropdown-toggle hide-arrow"
