@@ -264,6 +264,15 @@ class Operasional_api_model extends CI_Model {
             ? 'Marbot & Office Boy (OB)'
             : ($is_marbot ? 'Marbot Masjid' : 'Office Boy (OB)');
 
+        $pola_row = $this->db->query(
+            "SELECT pp.pola_kerja_id, pk.nama_pola, pp.mulai_berlaku_tanggal
+             FROM m_pegawai_pola pp
+             LEFT JOIN m_pola_kerja pk ON pp.pola_kerja_id = pk.pola_kerja_id
+             WHERE pp.pegawai_id = ? AND pp.is_selected = 'y'
+             LIMIT 1",
+            [$pegawai_id]
+        )->row_array();
+
         return json_encode([
             'status'          => true,
             'is_operasional'  => true,
@@ -275,7 +284,9 @@ class Operasional_api_model extends CI_Model {
                 'is_ob'          => $is_ob,
                 'unit_is_marbot' => $unit_is_marbot,
                 'unit_is_ob'     => $unit_is_ob,
-                'role_label'     => $role_label
+                'role_label'     => $role_label,
+                'has_pola_kerja' => !empty($pola_row),
+                'nama_pola'      => $pola_row ? ($pola_row['nama_pola'] ?? '') : ''
             ],
             'server_now'      => $now,
             'gdrive_connected'=> $gdrive_ok,
@@ -652,6 +663,186 @@ class Operasional_api_model extends CI_Model {
             'status'  => true,
             'tanggal' => $tgl,
             'text'    => $text
+        ]);
+    }
+
+    /**
+     * Mengambil riwayat pelaksanaan tugas OB / Marbot (& Ibadah 5 Waktu untuk Marbot)
+     * plus ringkasan presensi masuk/pulang tanpa Istirahat/S.Istirahat.
+     */
+    public function tugas_riwayat($postjson) {
+        $this->operasional->ensure_operasional_schema();
+        $pegawai_id = isset($postjson['id']) ? (int)$postjson['id'] : (isset($postjson['pegawai_id']) ? (int)$postjson['pegawai_id'] : 0);
+        if ($pegawai_id <= 0) {
+            return json_encode(['status' => false, 'is_operasional' => false, 'msg' => 'ID Pegawai tidak valid.']);
+        }
+
+        $assignments = $this->operasional->get_petugas_by_pegawai($pegawai_id);
+        if (empty($assignments)) {
+            return json_encode(['status' => true, 'is_operasional' => false]);
+        }
+
+        $roles = array_map(function ($a) { return $a['peran']; }, $assignments);
+        $is_marbot = in_array('marbot', $roles, true) || in_array('keduanya', $roles, true);
+        $is_ob     = in_array('ob', $roles, true) || in_array('keduanya', $roles, true);
+
+        $now = $this->operasional->now_wib();
+        $bulan = isset($postjson['bulan']) ? trim((string)$postjson['bulan']) : '';
+        if (!preg_match('/^\d{4}-\d{2}$/', $bulan)) {
+            $bulan = substr($now['date'], 0, 7);
+        }
+        $tgl_awal  = $bulan . '-01';
+        $tgl_akhir = date('Y-m-t', strtotime($tgl_awal));
+
+        $status_filter = isset($postjson['status']) ? trim((string)$postjson['status']) : 'semua';
+        $setting = $this->operasional->get_setting();
+        $show_honor = ($setting['show_honor_di_portal'] ?? 'y') === 'y';
+
+        $tugas_logs = $this->db->query(
+            "SELECT l.log_id, l.tanggal, l.unit_id, u.nama_unit, l.is_custom, l.judul_tugas_snapshot,
+                    l.waktu_selesai, l.menit_terlambat, l.status_waktu, l.status_approval,
+                    l.alasan_telat, l.alasan_tolak, l.catatan, l.nominal_honor_snapshot,
+                    l.gdrive_web_view_link, COALESCE(t.pakai_jam_tugas, 'y') AS pakai_jam_tugas
+             FROM tx_operasional_tugas_log l
+             LEFT JOIN m_operasional_unit u ON l.unit_id = u.unit_id
+             LEFT JOIN m_operasional_tugas t ON l.tugas_id = t.tugas_id
+             WHERE l.pegawai_id_pelaksana = ? AND l.tanggal BETWEEN ? AND ?
+             ORDER BY l.tanggal DESC, l.waktu_selesai DESC",
+            [$pegawai_id, $tgl_awal, $tgl_akhir]
+        )->result_array();
+
+        $ibadah_logs = [];
+        if ($is_marbot) {
+            $ibadah_logs = $this->db->query(
+                "SELECT i.ibadah_id, i.tanggal, i.unit_id, u.nama_unit, i.waktu_sholat,
+                        i.nama_adzan_snapshot, i.nama_imam, i.waktu_lapor, i.menit_terlambat,
+                        i.status_waktu, i.status_approval, i.alasan_telat, i.alasan_tolak, i.catatan,
+                        i.nominal_honor_snapshot, i.gdrive_web_view_link
+                 FROM tx_operasional_ibadah_log i
+                 LEFT JOIN m_operasional_unit u ON i.unit_id = u.unit_id
+                 WHERE (i.pegawai_id_adzan = ? OR i.pegawai_id_pelapor = ?) AND i.tanggal BETWEEN ? AND ?
+                 ORDER BY i.tanggal DESC, i.waktu_lapor DESC",
+                [$pegawai_id, $pegawai_id, $tgl_awal, $tgl_akhir]
+            )->result_array();
+        }
+
+        $items = [];
+        $summary = [
+            'total_laporan' => 0,
+            'disetujui'     => 0,
+            'menunggu'      => 0,
+            'ditolak'       => 0,
+            'tepat_jadwal'  => 0,
+            'terlambat'     => 0,
+            'total_honor'   => 0.00
+        ];
+
+        $accumFn = function ($item) use (&$summary, &$items, $status_filter) {
+            $summary['total_laporan']++;
+            if ($item['status_approval'] === 'disetujui') {
+                $summary['disetujui']++;
+                $summary['total_honor'] += (float)$item['nominal_honor_snapshot'];
+            } elseif ($item['status_approval'] === 'menunggu') {
+                $summary['menunggu']++;
+            } else {
+                $summary['ditolak']++;
+            }
+            if ($item['status_waktu'] === 'terlambat') {
+                $summary['terlambat']++;
+            } else {
+                $summary['tepat_jadwal']++;
+            }
+            if ($status_filter === 'semua' || $item['status_approval'] === $status_filter) {
+                $items[] = $item;
+            }
+        };
+
+        foreach ($tugas_logs as $tl) {
+            $dt_str = $tl['waktu_selesai'] ?: ($tl['tanggal'] . ' 00:00:00');
+            $accumFn([
+                'item_type'              => 'tugas',
+                'item_id'                => (int)$tl['log_id'],
+                'tanggal'                => $tl['tanggal'],
+                'tanggal_fmt'            => function_exists('indo') ? indo($tl['tanggal']) : date('d/m/Y', strtotime($tl['tanggal'])),
+                'jam_wib'                => substr($dt_str, 11, 5) . ' WIB',
+                'sort_dt'                => $dt_str,
+                'nama_unit'              => $tl['nama_unit'] ?: '-',
+                'kategori'               => $tl['is_custom'] === 'y' ? 'Tugas Tambahan' : 'Tugas Operasional',
+                'judul'                  => $tl['judul_tugas_snapshot'],
+                'pakai_jam_tugas'        => $tl['pakai_jam_tugas'],
+                'status_waktu'           => $tl['status_waktu'],
+                'menit_terlambat'        => (int)$tl['menit_terlambat'],
+                'status_approval'        => $tl['status_approval'],
+                'alasan_telat'           => $tl['alasan_telat'],
+                'alasan_tolak'           => $tl['alasan_tolak'],
+                'catatan'                => $tl['catatan'],
+                'nama_imam'              => null,
+                'nominal_honor_snapshot' => $show_honor ? (float)$tl['nominal_honor_snapshot'] : null,
+                'gdrive_web_view_link'   => $tl['gdrive_web_view_link']
+            ]);
+        }
+
+        foreach ($ibadah_logs as $il) {
+            $dt_str = $il['waktu_lapor'] ?: ($il['tanggal'] . ' 00:00:00');
+            $accumFn([
+                'item_type'              => 'ibadah',
+                'item_id'                => (int)$il['ibadah_id'],
+                'tanggal'                => $il['tanggal'],
+                'tanggal_fmt'            => function_exists('indo') ? indo($il['tanggal']) : date('d/m/Y', strtotime($il['tanggal'])),
+                'jam_wib'                => substr($dt_str, 11, 5) . ' WIB',
+                'sort_dt'                => $dt_str,
+                'nama_unit'              => $il['nama_unit'] ?: '-',
+                'kategori'               => 'Ibadah 5 Waktu',
+                'judul'                  => 'Sholat ' . ucfirst($il['waktu_sholat']),
+                'pakai_jam_tugas'        => 'y',
+                'status_waktu'           => $il['status_waktu'],
+                'menit_terlambat'        => (int)$il['menit_terlambat'],
+                'status_approval'        => $il['status_approval'],
+                'alasan_telat'           => $il['alasan_telat'],
+                'alasan_tolak'           => $il['alasan_tolak'],
+                'catatan'                => $il['catatan'],
+                'nama_imam'              => $il['nama_imam'],
+                'nominal_honor_snapshot' => $show_honor ? (float)$il['nominal_honor_snapshot'] : null,
+                'gdrive_web_view_link'   => $il['gdrive_web_view_link']
+            ]);
+        }
+
+        usort($items, function ($a, $b) {
+            return strcmp((string)$b['sort_dt'], (string)$a['sort_dt']);
+        });
+
+        // Ringkasan presensi hadir (hanya Masuk & Pulang, tanpa Istirahat / S.Istirahat)
+        $absensi_rows = $this->db->query(
+            "SELECT tanggal_absen, jam_masuk, jam_keluar, is_status, is_pending
+             FROM tx_absensi
+             WHERE pegawai_id = ? AND tanggal_absen BETWEEN ? AND ?
+             ORDER BY tanggal_absen DESC",
+            [$pegawai_id, $tgl_awal, $tgl_akhir]
+        )->result_array();
+        $absensi_ringkas = array_map(function ($ab) {
+            return [
+                'tanggal'     => $ab['tanggal_absen'],
+                'tanggal_fmt' => function_exists('indo') ? indo($ab['tanggal_absen']) : date('d/m/Y', strtotime($ab['tanggal_absen'])),
+                'jam_masuk'   => $ab['jam_masuk'] ? substr($ab['jam_masuk'], 0, 5) : '',
+                'jam_keluar'  => $ab['jam_keluar'] ? substr($ab['jam_keluar'], 0, 5) : '',
+                'is_status'   => $ab['is_status'],
+                'is_pending'  => $ab['is_pending'] === 'y'
+            ];
+        }, $absensi_rows);
+
+        return json_encode([
+            'status'         => true,
+            'is_operasional' => true,
+            'bulan'          => $bulan,
+            'show_honor'     => $show_honor,
+            'pegawai'        => [
+                'pegawai_id' => $pegawai_id,
+                'is_marbot'  => $is_marbot,
+                'is_ob'      => $is_ob
+            ],
+            'summary'        => $summary,
+            'items'          => $items,
+            'absensi'        => $absensi_ringkas
         ]);
     }
 

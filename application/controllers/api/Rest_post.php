@@ -183,6 +183,15 @@ class Rest_post extends CI_Controller {
         }
     }
 
+    function tugas_riwayat() {
+        try {
+            $postjson = $this->_read_json_payload();
+            echo $this->op_api->tugas_riwayat($postjson);
+        } catch (\Throwable $e) {
+            echo json_encode(array('status' => false, 'is_operasional' => false, 'msg' => 'Gagal memuat riwayat tugas: ' . $e->getMessage()));
+        }
+    }
+
     //Masukan function selanjutnya disini
 }
 ?>

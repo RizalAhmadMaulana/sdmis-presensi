@@ -1838,6 +1838,26 @@ Pada skema sebelumnya, seluruh cabang ekstra dicampur dalam 1 checklist nama sis
 - Konsistensi penamaan tabel/kolom baru (`target_pegawai_ids`, `mode_klaim`, `pakai_jam_tugas`), kompatibilitas mundur fungsi model & API, serta jalur navigasi Ionic untuk Marbot/OB sudah ditinjau pada seluruh file terdampak.
 - Verifikasi sintaks PHP (`php -l`) dan uji coba live pada XAMPP/Production belum dijalankan oleh asisten karena pembatasan eksekusi terminal; perintah uji disediakan di panduan akhir untuk dijalankan pengguna.
 
+---
+
+## 🔒 Pemisahan Penuh Role OB & Marbot (Hapus 4 Kartu Guru, Riwayat Tugas Khusus, & Profil Operasional)
+**Tanggal:** 17 Desember 2026  
+**Status:** Selesai Diperbarui
+
+### A. Masalah yang Diperbaiki dari Hasil Uji Lokal:
+1. **4 Kartu Guru (`in.png`, `out.png`, `break.png`, `fbreak.png`) Masih Muncul di Bawah Portal Marbot/OB**:
+   - Pada komponen Angular `app-home` (`2086`), 4 kartu absensi dirender sebagai gambar PNG (`.sys-att-img` inside `.pb-10`) tanpa label teks, dan tombol `Request Izin` berada di `.pb-15`, sehingga deteksi berbasis teks sebelumnya melewatkannya.
+   - **Perbaikan**: [tugas-operasional.js](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/js/tugas-operasional.js) & [tugas-operasional.css](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/css/tugas-operasional.css) kini menerapkan kelas host `app-home.op-role-mode` + menyembunyikan `.pb-10`, `.pb-15`, `.sys-att-img`, dan alert `Belum setting pola kerja` secara menyeluruh melalui CSS & `MutationObserver`, serta mencocokkan tombol native Masuk/Pulang memakai selektor `img[src*="others/in.png"]` dan `others/out.png`.
+   - Ditambahkan logika pemisahan `has_pola_kerja` dari [Operasional_api_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/api/Operasional_api_model.php): jika Admin menautkan Pola Kerja di `Karyawan -> Waktu Kerja`, kartu header menampilkan tombol cepat `Absen Masuk` & `Absen Pulang` bersama `Ajukan Izin` & `Riwayat Tugas`; jika belum/mode Pay-Per-Task murni, header tampil ringkas khusus operasional (`Ajukan Izin`, `Riwayat Tugas`, `Salin Rekap`, `Jadwal Saya`) tanpa tombol absensi guru.
+2. **Menu Riwayat (`/menu/history`) Disesuaikan Per-Peran**:
+   - Menambahkan endpoint `tugas_riwayat` pada [Operasional_api_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/api/Operasional_api_model.php) dan [Rest_post.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/api/Rest_post.php).
+   - Pada `app-history`, ketika login akun OB atau Marbot (`op-role-mode`), judul dan isi berganti otomatis menjadi **Riwayat Tugas OB & Kebersihan** / **Riwayat Tugas & Ibadah Marbot** lengkap dengan filter bulan, filter status (`Semua`, `Disetujui`, `Pending`, `Ditolak`), kartu statistik, link foto Google Drive, dan tab opsional ringkasan `Masuk & Pulang` (tanpa Istirahat/S.Istirahat). Akun guru biasa tetap melihat `Riwayat Absensi Kamu` standar.
+3. **Tab Profil (`/menu/profile`) & Responsivitas**:
+   - Menambahkan `#op-profile-portal` untuk menampilkan peran, unit kerja, daftar jadwal tugas harian/fleksibel, serta keterangan jelas mengenai status `Pola Kerja` (`Waktu Kerja`) bagi Marbot & OB.
+   - Memperbaiki responsivitas daftar tugas (`.op-item` bertumpuk rapi di layar HP `< 520px`, dibatasi `max-width: 960px` terpusat di layar desktop, serta ruang bawah `92px` agar tidak tertutup bottom tab bar).
+   - Cache-buster aset diperbarui ke `?v=20261217_2` pada [presensi_webapp/index.html](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/index.html).
+
+
 
 
 
