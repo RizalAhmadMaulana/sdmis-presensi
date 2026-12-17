@@ -72,6 +72,18 @@ class Operasional_api_model extends CI_Model {
         }
         $uid = (int)$active_unit['unit_id'];
 
+        $unit_roles_here = [];
+        foreach ($assignments as $as) {
+            if (empty($as['unit_id']) || (int)$as['unit_id'] === $uid) {
+                $unit_roles_here[] = $as['peran'];
+            }
+        }
+        if (empty($unit_roles_here)) {
+            $unit_roles_here = $roles;
+        }
+        $unit_is_marbot = in_array('marbot', $unit_roles_here, true) || in_array('keduanya', $unit_roles_here, true);
+        $unit_is_ob     = in_array('ob', $unit_roles_here, true) || in_array('keduanya', $unit_roles_here, true);
+
         $now     = $this->operasional->now_wib();
         $today   = $now['date'];
         $setting = $this->operasional->get_setting();
@@ -89,10 +101,10 @@ class Operasional_api_model extends CI_Model {
              ORDER BY pg.nama_pegawai ASC"
         )->result_array();
 
-        // 1. Ibadah 5 Waktu (jika unit mendukung)
+        // 1. Ibadah 5 Waktu (hanya jika unit mendukung DAN petugas aktif berperan sebagai Marbot/Keduanya di unit ini)
         $ibadah_items = [];
         $ibadah_done = 0;
-        if ($active_unit['has_ibadah_5_waktu'] === 'y') {
+        if ($active_unit['has_ibadah_5_waktu'] === 'y' && $unit_is_marbot) {
             $jadwals = $this->operasional->get_ibadah_jadwal($uid, true);
             $ib_logs_raw = $this->db->query(
                 "SELECT * FROM tx_operasional_ibadah_log WHERE tanggal = ? AND unit_id = ?",
@@ -151,16 +163,21 @@ class Operasional_api_model extends CI_Model {
         )->result_array();
 
         $task_log_map = [];
+        $task_log_by_peg = [];
         $custom_items = [];
         foreach ($logs_raw as $lr) {
             if ($lr['is_custom'] === 'y' || empty($lr['tugas_id'])) {
-                if ((int)$lr['pegawai_id_pelaksana'] === $pegawai_id || $is_marbot) {
+                if ((int)$lr['pegawai_id_pelaksana'] === $pegawai_id || $unit_is_marbot) {
                     $custom_items[] = $lr;
                 }
             } else {
                 $tid = (int)$lr['tugas_id'];
-                if (!isset($task_log_map[$tid])) {
+                $pid_exec = (int)$lr['pegawai_id_pelaksana'];
+                if (!isset($task_log_map[$tid]) || ($task_log_map[$tid]['status_approval'] === 'ditolak' && $lr['status_approval'] !== 'ditolak')) {
                     $task_log_map[$tid] = $lr;
+                }
+                if (!isset($task_log_by_peg[$tid][$pid_exec]) || ($task_log_by_peg[$tid][$pid_exec]['status_approval'] === 'ditolak' && $lr['status_approval'] !== 'ditolak')) {
+                    $task_log_by_peg[$tid][$pid_exec] = $lr;
                 }
             }
         }
@@ -169,21 +186,36 @@ class Operasional_api_model extends CI_Model {
         $tugas_done = 0;
         $tugas_total = 0;
         foreach ($all_tasks as $tk) {
-            if ($tk['role_target'] === 'marbot' && !$is_marbot) continue;
-            if ($tk['role_target'] === 'ob' && !$is_ob) continue;
-            if (!empty($tk['target_pegawai_id']) && (int)$tk['target_pegawai_id'] !== $pegawai_id) continue;
+            $target_ids = isset($tk['target_pegawai_ids_arr']) ? $tk['target_pegawai_ids_arr'] : [];
+            if (empty($target_ids) && !empty($tk['target_pegawai_id'])) {
+                $target_ids = [(int)$tk['target_pegawai_id']];
+            }
+            if (!empty($target_ids)) {
+                if (!in_array($pegawai_id, $target_ids, true)) {
+                    continue;
+                }
+            } else {
+                if ($tk['role_target'] === 'marbot' && !$unit_is_marbot) continue;
+                if ($tk['role_target'] === 'ob' && !$unit_is_ob) continue;
+            }
 
             $t_pol = $this->operasional->resolve_day_policy($active_unit, $pegawai_id, $today, $tk);
             $jm = !empty($t_pol['jam_mulai_override']) ? $t_pol['jam_mulai_override'] : $tk['jam_mulai'];
             $js = !empty($t_pol['jam_selesai_override']) ? $t_pol['jam_selesai_override'] : $tk['jam_selesai'];
+            $pakai_jam = isset($tk['pakai_jam_tugas']) ? $tk['pakai_jam_tugas'] : 'y';
 
             $win = $this->operasional->evaluate_time_window(
                 $today, $jm, $js,
                 $tk['toleransi_menit'], $tk['batas_akhir_telat'],
-                $tk['kebijakan_lewat_jam'], $now['datetime']
+                $tk['kebijakan_lewat_jam'], $now['datetime'], $pakai_jam
             );
 
-            $log = isset($task_log_map[(int)$tk['tugas_id']]) ? $task_log_map[(int)$tk['tugas_id']] : null;
+            $tid = (int)$tk['tugas_id'];
+            $mode_klaim = isset($tk['mode_klaim']) ? $tk['mode_klaim'] : 'bersama';
+            $log = ($mode_klaim === 'per_orang')
+                ? (isset($task_log_by_peg[$tid][$pegawai_id]) ? $task_log_by_peg[$tid][$pegawai_id] : null)
+                : (isset($task_log_map[$tid]) ? $task_log_map[$tid] : null);
+
             $ui_state = $win['state'];
             if ($t_pol['is_libur']) {
                 $ui_state = 'libur';
@@ -196,11 +228,15 @@ class Operasional_api_model extends CI_Model {
             }
 
             $tugas_items[] = [
-                'tugas_id'            => (int)$tk['tugas_id'],
+                'tugas_id'            => $tid,
                 'judul_tugas'         => $tk['judul_tugas'],
                 'deskripsi'           => $tk['deskripsi'],
                 'role_target'         => $tk['role_target'],
+                'mode_klaim'          => $mode_klaim,
+                'is_personal_target'  => !empty($target_ids),
+                'target_pegawai_label'=> $tk['target_pegawai_label'] ?? 'Tim Unit',
                 'jenis_bukti'         => $tk['jenis_bukti'],
+                'pakai_jam_tugas'     => $pakai_jam,
                 'jam_mulai'           => substr($jm, 0, 5),
                 'jam_selesai'         => substr($js, 0, 5),
                 'is_libur'            => $t_pol['is_libur'],
@@ -224,13 +260,22 @@ class Operasional_api_model extends CI_Model {
             $honor_summary = $h;
         }
 
+        $role_label = ($is_marbot && $is_ob)
+            ? 'Marbot & Office Boy (OB)'
+            : ($is_marbot ? 'Marbot Masjid' : 'Office Boy (OB)');
+
         return json_encode([
             'status'          => true,
             'is_operasional'  => true,
             'pegawai'         => [
-                'pegawai_id'   => $pegawai_id,
-                'nama_pegawai' => $pegawai['nama_pegawai'],
-                'roles'        => array_values(array_unique($roles))
+                'pegawai_id'     => $pegawai_id,
+                'nama_pegawai'   => $pegawai['nama_pegawai'],
+                'roles'          => array_values(array_unique($roles)),
+                'is_marbot'      => $is_marbot,
+                'is_ob'          => $is_ob,
+                'unit_is_marbot' => $unit_is_marbot,
+                'unit_is_ob'     => $unit_is_ob,
+                'role_label'     => $role_label
             ],
             'server_now'      => $now,
             'gdrive_connected'=> $gdrive_ok,
@@ -289,15 +334,33 @@ class Operasional_api_model extends CI_Model {
             return json_encode(['status' => false, 'msg' => 'Data petugas atau master tugas tidak ditemukan.']);
         }
 
+        // Validasi penugasan spesifik jika tugas hanya untuk petugas tertentu
+        $raw_tgt = !empty($tugas['target_pegawai_ids']) ? json_decode((string)$tugas['target_pegawai_ids'], true) : [];
+        $tgt_arr = is_array($raw_tgt) ? array_values(array_unique(array_filter(array_map('intval', $raw_tgt)))) : [];
+        if (empty($tgt_arr) && !empty($tugas['target_pegawai_id'])) {
+            $tgt_arr = [(int)$tugas['target_pegawai_id']];
+        }
+        if (!empty($tgt_arr) && !in_array($pegawai_id, $tgt_arr, true)) {
+            return json_encode(['status' => false, 'msg' => 'Tugas ini ditugaskan khusus untuk petugas lain.']);
+        }
+
         $unit = $this->operasional->get_unit_by_id($tugas['unit_id']);
         $now  = $this->operasional->now_wib();
         $today = $now['date'];
 
         // Cek apakah sudah ada laporan valid / menunggu hari ini
-        $exist = $this->db->query(
-            "SELECT log_id, status_approval FROM tx_operasional_tugas_log WHERE tanggal = ? AND unit_id = ? AND tugas_id = ? AND status_approval != 'ditolak' LIMIT 1",
-            [$today, (int)$unit['unit_id'], $tugas_id]
-        )->row_array();
+        $mode_klaim = isset($tugas['mode_klaim']) ? $tugas['mode_klaim'] : 'bersama';
+        if ($mode_klaim === 'per_orang') {
+            $exist = $this->db->query(
+                "SELECT log_id, status_approval FROM tx_operasional_tugas_log WHERE tanggal = ? AND unit_id = ? AND tugas_id = ? AND pegawai_id_pelaksana = ? AND status_approval != 'ditolak' LIMIT 1",
+                [$today, (int)$unit['unit_id'], $tugas_id, $pegawai_id]
+            )->row_array();
+        } else {
+            $exist = $this->db->query(
+                "SELECT log_id, status_approval FROM tx_operasional_tugas_log WHERE tanggal = ? AND unit_id = ? AND tugas_id = ? AND status_approval != 'ditolak' LIMIT 1",
+                [$today, (int)$unit['unit_id'], $tugas_id]
+            )->row_array();
+        }
         if ($exist) {
             return json_encode(['status' => false, 'msg' => 'Tugas ini sudah dilaporkan hari ini.']);
         }
@@ -309,8 +372,9 @@ class Operasional_api_model extends CI_Model {
 
         $jm = !empty($pol['jam_mulai_override']) ? $pol['jam_mulai_override'] : $tugas['jam_mulai'];
         $js = !empty($pol['jam_selesai_override']) ? $pol['jam_selesai_override'] : $tugas['jam_selesai'];
+        $pakai_jam = isset($tugas['pakai_jam_tugas']) ? $tugas['pakai_jam_tugas'] : 'y';
         $win = $this->operasional->evaluate_time_window(
-            $today, $jm, $js, $tugas['toleransi_menit'], $tugas['batas_akhir_telat'], $tugas['kebijakan_lewat_jam'], $now['datetime']
+            $today, $jm, $js, $tugas['toleransi_menit'], $tugas['batas_akhir_telat'], $tugas['kebijakan_lewat_jam'], $now['datetime'], $pakai_jam
         );
 
         if ($win['state'] === 'locked_early') {

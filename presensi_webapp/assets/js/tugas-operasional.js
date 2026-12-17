@@ -37,6 +37,8 @@
     selectedUnitId: null,
     serverOffsetMs: 0,
     isLoading: false,
+    lastRenderSig: '',
+    nativeRefs: { masuk: null, pulang: null, izin: null },
     modalMode: null, // 'tugas' | 'custom' | 'ibadah' | 'rekap'
     modalTarget: null,
     stream: null,
@@ -119,17 +121,19 @@
       }, 15000);
       if (data && data.status && data.is_operasional) {
         opState.dashboard = data;
+        opState.lastRenderSig = '';
         if (data.active_unit) opState.selectedUnitId = data.active_unit.unit_id;
         if (data.server_now && data.server_now.ts) {
           opState.serverOffsetMs = (data.server_now.ts * 1000) - Date.now();
         }
-        renderHomeWidget();
+        renderHomeWidget(true);
         const ws = document.getElementById('op-workspace-overlay');
         if (ws && ws.classList.contains('active')) {
           renderWorkspaceBody();
         }
       } else {
         opState.dashboard = { is_operasional: false };
+        opState.lastRenderSig = '';
         hideHomeWidget();
       }
     } catch (e) {
@@ -139,30 +143,161 @@
     }
   }
 
+  function isOwnPortalNode(el) {
+    return !!(el && (
+      el.id === 'face-id-home-card' ||
+      el.id === 'op-home-card' ||
+      el.id === 'op-inline-portal' ||
+      el.id === 'op-workspace-overlay' ||
+      el.id === 'op-submit-modal'
+    ));
+  }
+
+  function normTxt(el) {
+    return ((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function findNativeActionEl(contentCard, regex) {
+    if (!contentCard) return null;
+    const candidates = contentCard.querySelectorAll('ion-card, button, a, div, p, span');
+    let best = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (el.closest('#face-id-home-card, #op-home-card, #op-inline-portal')) continue;
+      const t = normTxt(el);
+      if (regex.test(t)) {
+        // Naik ke parent card clickable terdekat jika parent teksnya masih hanya nama tombol ini
+        let target = el;
+        while (
+          target.parentElement &&
+          target.parentElement !== contentCard &&
+          !isOwnPortalNode(target.parentElement) &&
+          normTxt(target.parentElement).length <= 28 &&
+          regex.test(normTxt(target.parentElement))
+        ) {
+          target = target.parentElement;
+        }
+        best = target;
+        break;
+      }
+    }
+    return best;
+  }
+
+  function toggleTeacherTiles(container, hide) {
+    if (!container || !container.children) return;
+    const tileRe = /Absen\s*(Masuk|Pulang|Istirahat|S\.?\s*Istirahat)|Request\s*Izin/i;
+    const keepRe = /Tanggal\s|Status\s/i;
+    for (let i = 0; i < container.children.length; i++) {
+      const ch = container.children[i];
+      if (isOwnPortalNode(ch)) continue;
+      if (!hide) {
+        ch.classList.remove('op-teacher-hidden');
+        if (ch.querySelectorAll) {
+          ch.querySelectorAll('.op-teacher-hidden').forEach(sub => sub.classList.remove('op-teacher-hidden'));
+        }
+        continue;
+      }
+      const hasOwn = !!(ch.querySelector && ch.querySelector('#face-id-home-card, #op-home-card, #op-inline-portal'));
+      const txt = normTxt(ch);
+      if (hasOwn || (tileRe.test(txt) && keepRe.test(txt))) {
+        ch.classList.remove('op-teacher-hidden');
+        toggleTeacherTiles(ch, true);
+      } else if (tileRe.test(txt)) {
+        ch.classList.add('op-teacher-hidden');
+      }
+    }
+  }
+
+  function syncNativeControlsAndVisibility(contentCard, shouldHide) {
+    if (!contentCard) return;
+    if (shouldHide) {
+      const m = findNativeActionEl(contentCard, /^absen\s+masuk$/i);
+      const p = findNativeActionEl(contentCard, /^absen\s+pulang$/i);
+      const iz = findNativeActionEl(contentCard, /^request\s+izin$/i);
+      if (m) opState.nativeRefs.masuk = m;
+      if (p) opState.nativeRefs.pulang = p;
+      if (iz) opState.nativeRefs.izin = iz;
+    }
+    toggleTeacherTiles(contentCard, shouldHide);
+  }
+
+  function triggerAbsen(mode) {
+    const home = document.querySelector('app-home:not(.ion-page-hidden)') || document.querySelector('app-home');
+    const contentCard = home ? home.querySelector('.content-card') : null;
+    const rx = mode === 'pulang' ? /^absen\s+pulang$/i : /^absen\s+masuk$/i;
+    let target = opState.nativeRefs[mode];
+    if (!target || !document.contains(target)) {
+      target = findNativeActionEl(contentCard, rx);
+      opState.nativeRefs[mode] = target;
+    }
+    if (target) {
+      target.click();
+    } else {
+      toast('Tombol Presensi Belum Siap', 'Tunggu sebentar agar modul presensi selesai dimuat, lalu coba lagi.', 'warning');
+    }
+  }
+
+  function triggerTab(tabKey) {
+    const candidates = Array.from(document.querySelectorAll('ion-tab-button'));
+    let match = candidates.find(b => (b.getAttribute('tab') || '').toLowerCase() === tabKey);
+    if (!match) {
+      const labelRx = tabKey === 'request' ? /izin|request/i : /riwayat|history|kalender/i;
+      match = candidates.find(b => labelRx.test(normTxt(b)));
+    }
+    if (match) {
+      match.click();
+      return;
+    }
+    if (tabKey === 'request' && opState.nativeRefs.izin && document.contains(opState.nativeRefs.izin)) {
+      opState.nativeRefs.izin.click();
+      return;
+    }
+    const targetPath = tabKey === 'request' ? '/menu/request' : '/menu/history';
+    window.history.pushState({}, '', targetPath);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }
+
   function hideHomeWidget() {
     const el = document.getElementById('op-home-card');
     if (el) el.style.display = 'none';
+    const inlinePortal = document.getElementById('op-inline-portal');
+    if (inlinePortal) inlinePortal.style.display = 'none';
+    document.querySelectorAll('app-home .content-card').forEach(cc => toggleTeacherTiles(cc, false));
   }
 
-  function renderHomeWidget() {
+  function buildDashboardSignature(d) {
+    const u = d.active_unit || {};
+    const tStr = (d.tugas || []).map(t => `${t.tugas_id}:${t.ui_state}:${t.log ? t.log.status_approval : ''}`).join('|');
+    const iStr = (d.ibadah || []).map(i => `${i.waktu_sholat}:${i.ui_state}:${i.log ? i.log.status_approval : ''}`).join('|');
+    const cStr = (d.custom_logs || []).map(c => `${c.log_id}:${c.status_approval}`).join('|');
+    return `${d.pegawai ? d.pegawai.pegawai_id : ''}_${u.unit_id}_${tStr}_${iStr}_${cStr}_${d.gdrive_connected ? 1 : 0}`;
+  }
+
+  function renderHomeWidget(forceRender = false) {
     const d = opState.dashboard;
     if (!d || !d.is_operasional) {
       hideHomeWidget();
       return;
     }
     const home = document.querySelector('app-home:not(.ion-page-hidden)') || document.querySelector('app-home');
-    if (!home) {
-      hideHomeWidget();
-      return;
-    }
+    if (!home) return;
     const contentCard = home.querySelector('.content-card');
     if (!contentCard) return;
+
+    syncNativeControlsAndVisibility(contentCard, true);
 
     let card = document.getElementById('op-home-card');
     if (!card) {
       card = document.createElement('div');
       card.id = 'op-home-card';
       card.className = 'op-home-card';
+    }
+    let portal = document.getElementById('op-inline-portal');
+    if (!portal) {
+      portal = document.createElement('div');
+      portal.id = 'op-inline-portal';
+      portal.className = 'op-inline-portal';
     }
 
     const faceCard = document.getElementById('face-id-home-card');
@@ -173,11 +308,36 @@
     } else if (card.parentElement !== contentCard) {
       contentCard.insertBefore(card, contentCard.firstElementChild);
     }
+    if (portal.previousElementSibling !== card) {
+      card.insertAdjacentElement('afterend', portal);
+    }
+
+    const sig = buildDashboardSignature(d);
+    if (!forceRender && sig === opState.lastRenderSig && card.innerHTML !== '' && portal.innerHTML !== '') {
+      card.style.display = 'block';
+      portal.style.display = 'block';
+      return;
+    }
+    opState.lastRenderSig = sig;
 
     const u = d.active_unit;
     const sm = d.summary;
+    const peg = d.pegawai || {};
+    const showIbadahStat = !!(u.has_ibadah_5_waktu && peg.unit_is_marbot);
+
+    let themeCls = 'op-home-card';
+    let rolePillTxt = '🕌 PORTAL KHUSUS MARBOT MASJID';
+    if (peg.unit_is_marbot && peg.unit_is_ob) {
+      themeCls = 'op-home-card both-theme';
+      rolePillTxt = '🕌🧹 PORTAL MARBOT & OFFICE BOY';
+    } else if (!peg.unit_is_marbot && peg.unit_is_ob) {
+      themeCls = 'op-home-card ob-theme';
+      rolePillTxt = '🧹 PORTAL KHUSUS OFFICE BOY (OB)';
+    }
+    card.className = themeCls;
+
     const honorHtml = d.honor_summary
-      ? `<div style="font-size:11.5px; margin-bottom:10px; background:rgba(0,0,0,0.16); padding:6px 10px; border-radius:8px;">
+      ? `<div style="font-size:11.5px; margin-top:8px; background:rgba(0,0,0,0.18); padding:6px 10px; border-radius:8px;">
            💰 Estimasi Honor Sah (${escHtml(d.honor_summary.nama_periode)}): <b>${fmtRupiah(d.honor_summary.total_honor_valid)}</b> (${d.honor_summary.jumlah_tugas_valid} giat)
          </div>`
       : '';
@@ -185,33 +345,43 @@
     card.innerHTML = `
       <div class="op-home-top">
         <div>
-          <div class="op-home-title">📋 Tugas Operasional Marbot &amp; OB</div>
-          <p class="op-home-sub">${escHtml(u.nama_unit)} &bull; ${escHtml(d.pegawai.nama_pegawai)}</p>
+          <span class="op-role-pill">${rolePillTxt}</span>
+          <div class="op-home-title">${escHtml(u.nama_unit)}</div>
+          <p class="op-home-sub">${escHtml(peg.nama_pegawai)} &bull; <span id="opLiveClockInline">${formatWibClock(getSyncedNow())}</span></p>
         </div>
-        <span class="op-drive-pill ${d.gdrive_connected ? '' : 'off'}">${d.gdrive_connected ? '☁️ Drive: OK' : '⚠️ Drive Off'}</span>
+        <span class="op-drive-pill ${d.gdrive_connected ? '' : 'off'}">${d.gdrive_connected ? '☁️ Drive OK' : '⚠️ Drive Off'}</span>
       </div>
       <div class="op-home-stats">
-        ${u.has_ibadah_5_waktu ? `
+        ${showIbadahStat ? `
           <div class="op-stat-mini">
             <div class="lbl">🕌 Ibadah 5 Waktu</div>
             <div class="val">${sm.ibadah_done}/${sm.ibadah_total}</div>
           </div>` : ''}
-        <div class="op-stat-mini" style="${u.has_ibadah_5_waktu ? '' : 'grid-column: span 2;'}">
-          <div class="lbl">🧹 Tugas Kebersihan</div>
+        <div class="op-stat-mini" style="${showIbadahStat ? '' : 'grid-column: span 2;'}">
+          <div class="lbl">${peg.unit_is_marbot && !peg.unit_is_ob ? '🕌🧹 Tugas Masjid Saya' : '🧹 Daftar Tugas Saya'}</div>
           <div class="val">${sm.tugas_done}/${sm.tugas_total}</div>
         </div>
       </div>
       ${honorHtml}
-      <button type="button" class="op-home-btn" id="opBtnOpenWorkspace">
-        📸 Buka Panel Tugas Hari Ini
-      </button>
+      <div class="op-quick-actions">
+        <button type="button" class="op-qa-btn masuk" onclick="window.TugasOperasional.triggerAbsen('masuk')">
+          <span class="qa-ico">🟢</span><span>Absen Masuk</span>
+        </button>
+        <button type="button" class="op-qa-btn pulang" onclick="window.TugasOperasional.triggerAbsen('pulang')">
+          <span class="qa-ico">🟠</span><span>Absen Pulang</span>
+        </button>
+        <button type="button" class="op-qa-btn izin" onclick="window.TugasOperasional.triggerTab('request')">
+          <span class="qa-ico">📝</span><span>Ajukan Izin</span>
+        </button>
+        <button type="button" class="op-qa-btn riwayat" onclick="window.TugasOperasional.triggerTab('history')">
+          <span class="qa-ico">📅</span><span>Riwayat</span>
+        </button>
+      </div>
     `;
     card.style.display = 'block';
 
-    const openBtn = document.getElementById('opBtnOpenWorkspace');
-    if (openBtn) {
-      openBtn.onclick = openWorkspace;
-    }
+    portal.innerHTML = buildOperasionalSectionsHtml(d, true);
+    portal.style.display = 'block';
   }
 
   function ensureShellElements() {
@@ -277,20 +447,14 @@
     if (ws) ws.classList.remove('active');
   }
 
-  function renderWorkspaceBody() {
-    const d = opState.dashboard;
-    if (!d || !d.is_operasional) return;
+  function buildOperasionalSectionsHtml(d, isInlineMode = false) {
     const u = d.active_unit;
-    const body = document.getElementById('opWsBody');
-    document.getElementById('opWsUnitTitle').textContent = u.nama_unit;
-    document.getElementById('opWsUnitSub').innerHTML = `${escHtml(u.keterangan_lokasi || '')} &bull; <span id="opLiveClock">${formatWibClock(getSyncedNow())}</span>`;
-    const db = document.getElementById('opWsDriveBadge');
-    db.textContent = d.gdrive_connected ? '☁️ Drive: Terhubung' : '⚠️ Drive Belum Aktif';
-    db.className = 'op-drive-pill ' + (d.gdrive_connected ? '' : 'off');
+    const peg = d.pegawai || {};
+    const showIbadahSection = !!(u.has_ibadah_5_waktu && peg.unit_is_marbot && d.ibadah && d.ibadah.length > 0);
 
     let unitSwitcher = '';
     if (d.accessible_units && d.accessible_units.length > 1) {
-      unitSwitcher = `<div style="margin-bottom:10px; display:flex; gap:6px; overflow-x:auto;">` +
+      unitSwitcher = `<div class="op-unit-tabs">` +
         d.accessible_units.map(un =>
           `<button type="button" class="op-btn ${un.unit_id === u.unit_id ? 'primary' : 'outline'}" onclick="window.TugasOperasional.switchUnit(${un.unit_id})">${escHtml(un.nama_unit)}</button>`
         ).join('') + `</div>`;
@@ -303,7 +467,7 @@
       : '';
 
     let ibadahHtml = '';
-    if (u.has_ibadah_5_waktu && d.ibadah && d.ibadah.length > 0) {
+    if (showIbadahSection) {
       const ibRows = d.ibadah.map(ib => {
         const lg = ib.log;
         let cls = 'op-item';
@@ -333,7 +497,7 @@
           } else if (ib.ui_state === 'open_late') {
             actionHtml = `<button type="button" class="op-btn warning" onclick="window.TugasOperasional.openIbadah('${ib.waktu_sholat}')">⚠️ Lapor Telat</button>`;
           } else {
-            actionHtml = `<button type="button" class="op-btn primary" onclick="window.TugasOperasional.openIbadah('${ib.waktu_sholat}')">📸 + Input</button>`;
+            actionHtml = `<button type="button" class="op-btn primary" onclick="window.TugasOperasional.openIbadah('${ib.waktu_sholat}')">📸 Lapor Sholat</button>`;
           }
         }
 
@@ -367,10 +531,24 @@
     const tugasRows = (d.tugas || []).map(tk => {
       const lg = tk.log;
       let cls = 'op-item';
-      let badge = `<span class="op-badge blue">⏰ ${tk.jam_mulai} - ${tk.jam_selesai} WIB</span>`;
-      if (tk.jenis_bukti === 'wajib_foto') badge += ` <span class="op-badge gray">📷 Wajib Foto</span>`;
-      let actionHtml = '';
+      const isFlex = tk.pakai_jam_tugas === 'n';
+      let badge = isFlex
+        ? `<span class="op-badge cyan">⏰ Fleksibel Sepanjang Hari</span>`
+        : `<span class="op-badge blue">🕒 ${tk.jam_mulai} - ${tk.jam_selesai} WIB</span>`;
 
+      if (tk.is_personal_target) {
+        badge += ` <span class="op-badge purple">📌 Tugas Khusus Saya</span>`;
+      } else {
+        badge += ` <span class="op-badge gray">👥 Tim Unit</span>`;
+      }
+      if (tk.mode_klaim === 'per_orang') {
+        badge += ` <span class="op-badge gray">👤 Lapor Individu</span>`;
+      }
+      if (tk.jenis_bukti === 'wajib_foto') {
+        badge += ` <span class="op-badge gray">📷 Wajib Foto</span>`;
+      }
+
+      let actionHtml = '';
       if (lg && lg.status_approval !== 'ditolak') {
         cls += lg.status_approval === 'menunggu' ? ' late-pending' : ' done';
         badge += lg.status_approval === 'disetujui'
@@ -399,9 +577,12 @@
         }
       }
 
+      const defaultMeta = tk.nominal_honor > 0
+        ? `Honor: <b>${fmtRupiah(tk.nominal_honor)}</b>`
+        : escHtml(tk.deskripsi || (isFlex ? 'Fleksibel dikerjakan kapan saja hari ini' : 'Kerjakan sesuai rentang jam tugas'));
       const subLine = lg
         ? `Oleh <b>${escHtml(lg.nama_pelaksana)}</b> (${String(lg.waktu_selesai).substring(11, 16)} WIB)${lg.catatan ? ' — "' + escHtml(lg.catatan) + '"' : ''}`
-        : (tk.nominal_honor > 0 ? `Honor: <b>${fmtRupiah(tk.nominal_honor)}</b>` : escHtml(tk.deskripsi || 'Kerjakan sesuai rentang jam tugas'));
+        : defaultMeta;
 
       return `
         <div class="${cls}">
@@ -427,26 +608,51 @@
       </div>
     `).join('');
 
-    body.innerHTML = `
+    const taskHdClass = (!peg.unit_is_marbot && peg.unit_is_ob) ? 'op-card-hd ob-hd' : 'op-card-hd dark';
+    const taskHdTitle = (!peg.unit_is_marbot && peg.unit_is_ob) ? '🧹 DAFTAR TUGAS OB & KEBERSIHAN' : '🧹 KEBERSIHAN & TUGAS OPERASIONAL';
+
+    const inlineFooter = isInlineMode
+      ? `<div class="op-inline-footer-bar">
+           <button type="button" class="op-btn primary" style="flex:1;" onclick="window.TugasOperasional.openRekap()">📄 Salin Rekap Harian</button>
+           <button type="button" class="op-btn outline" onclick="window.TugasOperasional.refresh()">🔄 Muat Ulang</button>
+         </div>`
+      : '';
+
+    return `
       ${unitSwitcher}
-      <div class="op-card" style="padding:10px 14px; background:#ffffff;">
-        <div style="font-size:11px; color:#64748b; font-weight:700;">PETUGAS LOGIN AKTIF</div>
-        <div style="font-size:14px; font-weight:800; color:#0f172a;">👤 ${escHtml(d.pegawai.nama_pegawai)}</div>
-      </div>
+      ${!isInlineMode ? `
+        <div class="op-card" style="padding:10px 14px; background:#ffffff;">
+          <div style="font-size:11px; color:#64748b; font-weight:700;">PETUGAS LOGIN AKTIF</div>
+          <div style="font-size:14px; font-weight:800; color:#0f172a;">👤 ${escHtml(d.pegawai.nama_pegawai)}</div>
+        </div>` : ''}
       ${liburBanner}
       ${ibadahHtml}
       <div class="op-card">
-        <div class="op-card-hd dark">
+        <div class="${taskHdClass}">
           <div>
-            <h4>🧹 KEBERSIHAN &amp; TUGAS HARIAN</h4>
+            <h4>${taskHdTitle}</h4>
             <p>Foto live ber-watermark otomatis tersimpan ke Google Drive</p>
           </div>
           ${d.config.allow_custom_tugas ? `<button type="button" class="op-btn primary" onclick="window.TugasOperasional.openCustom()">+ Custom Tugas</button>` : ''}
         </div>
-        ${tugasRows || '<div style="padding:16px; text-align:center; font-size:12.5px; color:#64748b;">Tidak ada daftar tugas untuk hari ini.</div>'}
+        ${tugasRows || '<div style="padding:16px; text-align:center; font-size:12.5px; color:#64748b;">Tidak ada daftar tugas untuk Anda hari ini.</div>'}
         ${customRows}
       </div>
+      ${inlineFooter}
     `;
+  }
+
+  function renderWorkspaceBody() {
+    const d = opState.dashboard;
+    if (!d || !d.is_operasional) return;
+    const u = d.active_unit;
+    const body = document.getElementById('opWsBody');
+    document.getElementById('opWsUnitTitle').textContent = u.nama_unit;
+    document.getElementById('opWsUnitSub').innerHTML = `${escHtml(u.keterangan_lokasi || '')} &bull; <span id="opLiveClock">${formatWibClock(getSyncedNow())}</span>`;
+    const db = document.getElementById('opWsDriveBadge');
+    db.textContent = d.gdrive_connected ? '☁️ Drive: Terhubung' : '⚠️ Drive Belum Aktif';
+    db.className = 'op-drive-pill ' + (d.gdrive_connected ? '' : 'off');
+    body.innerHTML = buildOperasionalSectionsHtml(d, false);
   }
 
   function openTugas(tugasId) {
@@ -819,17 +1025,30 @@
     }
 
     setInterval(async () => {
+      const nowWibStr = formatWibClock(getSyncedNow());
       const clk = document.getElementById('opLiveClock');
-      if (clk) clk.textContent = formatWibClock(getSyncedNow());
+      if (clk) clk.textContent = nowWibStr;
+      const clkInl = document.getElementById('opLiveClockInline');
+      if (clkInl) clkInl.textContent = nowWibStr;
 
-      if (!opState.userId) {
-        const u = await resolveCurrentUser();
-        if (u && u.pegawai_id) {
-          opState.userId = u.pegawai_id;
+      const uNow = await resolveCurrentUser();
+      const newUid = (uNow && uNow.pegawai_id) ? uNow.pegawai_id : null;
+      if (newUid !== opState.userId) {
+        opState.userId = newUid;
+        opState.dashboard = null;
+        opState.lastRenderSig = '';
+        opState.selectedUnitId = null;
+        opState.nativeRefs = { masuk: null, pulang: null, izin: null };
+        if (newUid) {
           fetchDashboard();
+        } else {
+          hideHomeWidget();
         }
-      } else if (opState.dashboard && opState.dashboard.is_operasional) {
-        renderHomeWidget();
+        return;
+      }
+
+      if (opState.dashboard && opState.dashboard.is_operasional) {
+        renderHomeWidget(false);
       }
     }, 1000);
 
@@ -839,7 +1058,7 @@
     }, 60000);
 
     window.addEventListener('popstate', () => {
-      setTimeout(renderHomeWidget, 350);
+      setTimeout(() => renderHomeWidget(false), 350);
     });
   }
 
@@ -856,6 +1075,9 @@
     openTugas,
     openCustom,
     openIbadah,
+    openRekap: openRekapModal,
+    triggerAbsen,
+    triggerTab,
     refresh: () => fetchDashboard(opState.selectedUnitId)
   };
 })(window);

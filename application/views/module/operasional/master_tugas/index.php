@@ -47,13 +47,21 @@ $hari_lbls  = [1=>'Senin', 2=>'Selasa', 3=>'Rabu', 4=>'Kamis', 5=>'Jumat', 6=>'S
     <div class="tab-pane fade <?=$active_tab === 'tugas' ? 'show active' : '';?>" id="tabTugas">
       <div class="card shadow-sm">
         <div class="card-header border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
-          <div class="d-flex align-items-center gap-2">
+          <div class="d-flex flex-wrap align-items-center gap-2">
             <h5 class="card-title mb-0">Daftar Master Tugas Harian / Mingguan</h5>
-            <form method="GET" action="<?=base_url('operasional/master_tugas');?>" class="d-inline-flex">
-              <select name="unit_id" class="form-select form-select-sm" onchange="this.form.submit()">
+            <form method="GET" action="<?=base_url('operasional/master_tugas');?>" class="d-inline-flex flex-wrap gap-2">
+              <select name="unit_id" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
                 <option value="">Semua Unit</option>
                 <?php foreach ($units as $u): ?>
                   <option value="<?=$u['unit_id'];?>" <?=(int)$filter_unit === (int)$u['unit_id'] ? 'selected' : '';?>><?=htmlspecialchars($u['nama_unit']);?></option>
+                <?php endforeach; ?>
+              </select>
+              <select name="pegawai_id" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+                <option value="">Semua Petugas (Filter per Orang)</option>
+                <?php foreach ($pegawai_all as $pg): $has_r = isset($op_role_map[(int)$pg['pegawai_id']]); ?>
+                  <option value="<?=$pg['pegawai_id'];?>" <?=(int)($filter_pegawai ?? 0) === (int)$pg['pegawai_id'] ? 'selected' : '';?>>
+                    <?=htmlspecialchars($pg['nama_pegawai']);?><?=$has_r ? ' [' . htmlspecialchars(implode(', ', $op_role_map[(int)$pg['pegawai_id']])) . ']' : '';?>
+                  </option>
                 <?php endforeach; ?>
               </select>
             </form>
@@ -88,15 +96,27 @@ $hari_lbls  = [1=>'Senin', 2=>'Selasa', 3=>'Rabu', 4=>'Kamis', 5=>'Jumat', 6=>'S
                   </td>
                   <td>
                     <span class="badge bg-label-primary"><?=strtoupper($t['role_target']);?></span>
-                    <?php if (!empty($t['nama_target_pegawai'])): ?>
-                      <div class="small text-muted mt-1"><i class="ti ti-user"></i> <?=htmlspecialchars($t['nama_target_pegawai']);?></div>
+                    <?php if (!empty($t['target_pegawai_names'])): ?>
+                      <div class="mt-1 d-flex flex-wrap gap-1">
+                        <?php foreach ($t['target_pegawai_names'] as $tp_name): ?>
+                          <span class="badge bg-label-dark"><i class="ti ti-user me-1"></i><?=htmlspecialchars($tp_name);?></span>
+                        <?php endforeach; ?>
+                      </div>
                     <?php else: ?>
-                      <div class="small text-muted">Tim Unit</div>
+                      <div class="small text-muted mt-1">Tim Unit (Sesuai Peran)</div>
+                    <?php endif; ?>
+                    <?php if (($t['mode_klaim'] ?? 'bersama') === 'per_orang'): ?>
+                      <div class="small text-info mt-1"><i class="ti ti-user-check"></i> Tiap petugas wajib lapor</div>
                     <?php endif; ?>
                   </td>
                   <td class="small">
-                    <span class="fw-bold font-monospace"><?=substr($t['jam_mulai'], 0, 5);?> - <?=substr($t['jam_selesai'], 0, 5);?></span> WIB
-                    <div class="text-muted">Tol: <?=(int)$t['toleransi_menit'];?> mnt &bull; <?=$t['kebijakan_lewat_jam'] === 'izinkan_telat_acc' ? 'Telat Perlu ACC' : 'Kunci Hangus';?></div>
+                    <?php if (($t['pakai_jam_tugas'] ?? 'y') === 'n'): ?>
+                      <span class="badge bg-label-info"><i class="ti ti-clock-off me-1"></i>Fleksibel Sepanjang Hari</span>
+                      <div class="text-muted mt-1">Bebas jam &amp; tanpa telat</div>
+                    <?php else: ?>
+                      <span class="fw-bold font-monospace"><?=substr($t['jam_mulai'], 0, 5);?> - <?=substr($t['jam_selesai'], 0, 5);?></span> WIB
+                      <div class="text-muted">Tol: <?=(int)$t['toleransi_menit'];?> mnt &bull; <?=$t['kebijakan_lewat_jam'] === 'izinkan_telat_acc' ? 'Telat Perlu ACC' : 'Kunci Hangus';?></div>
+                    <?php endif; ?>
                   </td>
                   <td class="small">
                     <span class="badge <?=$t['jenis_bukti'] === 'wajib_foto' ? 'bg-label-success' : 'bg-label-info';?>">
@@ -315,7 +335,7 @@ $hari_lbls  = [1=>'Senin', 2=>'Selasa', 3=>'Rabu', 4=>'Kamis', 5=>'Jumat', 6=>'S
         <input type="hidden" name="tugas_id" id="tk_id">
         <div class="modal-body">
           <div class="row g-3">
-            <div class="col-md-6">
+            <div class="col-md-5">
               <label class="form-label fw-bold small">Unit Layanan <span class="text-danger">*</span></label>
               <select class="form-select" name="unit_id" id="tk_unit_id" required>
                 <?php foreach ($units as $u): ?>
@@ -331,13 +351,46 @@ $hari_lbls  = [1=>'Senin', 2=>'Selasa', 3=>'Rabu', 4=>'Kamis', 5=>'Jumat', 6=>'S
                 <option value="semua">Semua (Marbot &amp; OB)</option>
               </select>
             </div>
-            <div class="col-md-3">
-              <label class="form-label fw-bold small">Khusus Pegawai (Opsional)</label>
-              <select class="form-select" name="target_pegawai_id" id="tk_target_peg">
-                <option value="">-- Tim Unit --</option>
-                <?php foreach ($pegawai_all as $pg): ?>
-                  <option value="<?=$pg['pegawai_id'];?>"><?=htmlspecialchars($pg['nama_pegawai']);?></option>
-                <?php endforeach; ?>
+            <div class="col-md-4">
+              <label class="form-label fw-bold small">Penugasan Pelaksana</label>
+              <select class="form-select" name="penugasan_mode" id="tk_penugasan_mode" onchange="toggleTargetPegawaiBox()">
+                <option value="tim">Tim Unit (Semua Sesuai Peran)</option>
+                <option value="spesifik">Khusus Petugas Spesifik (Per Orang)</option>
+              </select>
+            </div>
+
+            <div class="col-12" id="wrapTargetPegawaiSpesifik" style="display:none;">
+              <div class="border rounded p-2 bg-light">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                  <label class="form-label fw-bold small mb-0 text-primary">
+                    <i class="ti ti-users me-1"></i>Pilih 1 atau Lebih Petugas Spesifik (Bisa Beda-beda Tiap Orang):
+                  </label>
+                  <input type="text" class="form-control form-control-sm" style="max-width:210px;" id="tkFilterPegInput" placeholder="Cari nama petugas..." oninput="filterCheckPegawai(this.value)">
+                </div>
+                <div class="row g-1" id="tkPegawaiCheckList" style="max-height:150px; overflow-y:auto;">
+                  <?php foreach ($pegawai_all as $pg):
+                    $pid_loop = (int)$pg['pegawai_id'];
+                    $role_tags = isset($op_role_map[$pid_loop]) ? implode(', ', $op_role_map[$pid_loop]) : '';
+                  ?>
+                    <div class="col-md-6 tk-peg-item" data-nama="<?=strtolower(htmlspecialchars($pg['nama_pegawai'], ENT_QUOTES));?>">
+                      <label class="form-check d-flex align-items-center gap-1 py-1 px-2 rounded bg-white border mb-0" style="cursor:pointer;">
+                        <input class="form-check-input mt-0 tk-peg-cb" type="checkbox" name="target_pegawai_ids[]" value="<?=$pid_loop;?>" id="tk_peg_cb_<?=$pid_loop;?>">
+                        <span class="small fw-semibold text-truncate"><?=htmlspecialchars($pg['nama_pegawai']);?></span>
+                        <?php if ($role_tags !== ''): ?>
+                          <span class="badge bg-label-success ms-auto" style="font-size:10px;"><?=htmlspecialchars($role_tags);?></span>
+                        <?php endif; ?>
+                      </label>
+                    </div>
+                  <?php endforeach; ?>
+                </div>
+              </div>
+            </div>
+
+            <div class="col-md-12">
+              <label class="form-label fw-bold small">Aturan Klaim Selesai (Jika Target Lebih dari 1 Petugas)</label>
+              <select class="form-select form-select-sm" name="mode_klaim" id="tk_mode_klaim">
+                <option value="bersama">1 Laporan Bersama (Cukup salah satu petugas menyelesaikan tugas ini hari ini)</option>
+                <option value="per_orang">Tiap Petugas Wajib Lapor Sendiri (Masing-masing setor foto/checklist sendiri)</option>
               </select>
             </div>
 
@@ -362,38 +415,55 @@ $hari_lbls  = [1=>'Senin', 2=>'Selasa', 3=>'Rabu', 4=>'Kamis', 5=>'Jumat', 6=>'S
               <input type="text" class="form-control" name="deskripsi" id="tk_desc" placeholder="Detail standar kebersihan...">
             </div>
 
-            <div class="col-md-3">
-              <label class="form-label fw-bold small">Jam Mulai Buka</label>
-              <input type="time" class="form-control" name="jam_mulai" id="tk_jm" value="06:00" required>
-            </div>
-            <div class="col-md-3">
-              <label class="form-label fw-bold small">Jam Selesai Batas</label>
-              <input type="time" class="form-control" name="jam_selesai" id="tk_js" value="08:00" required>
-            </div>
-            <div class="col-md-3">
-              <label class="form-label fw-bold small">Toleransi (Menit)</label>
-              <input type="number" class="form-control" name="toleransi_menit" id="tk_tol" value="10" min="0">
-            </div>
-            <div class="col-md-3">
-              <label class="form-label fw-bold small">Batas Maks Lapor Telat</label>
-              <input type="time" class="form-control" name="batas_akhir_telat" id="tk_bt" value="23:59">
-            </div>
-
-            <div class="col-md-4">
-              <label class="form-label fw-bold small">Perlakuan Lewat Jam Batas</label>
-              <select class="form-select" name="kebijakan_lewat_jam" id="tk_lewat">
-                <option value="izinkan_telat_acc">Boleh Telat + Alasan &amp; ACC Admin</option>
-                <option value="kunci_hangus">Langsung Kunci Hangus (Rp 0)</option>
+            <div class="col-md-12">
+              <label class="form-label fw-bold small text-success"><i class="ti ti-clock me-1"></i>Pengaturan Jam Tugas (Opsional)</label>
+              <select class="form-select" name="pakai_jam_tugas" id="tk_pakai_jam" onchange="toggleJamTugasFields()">
+                <option value="y">Ya — Wajib Sesuai Rentang Jam Tugas (Terkunci Sebelum Jam &amp; Terdeteksi Telat)</option>
+                <option value="n">Opsional / Tidak Perlu Jam — Fleksibel Sepanjang Hari (Bebas Jam &amp; Tanpa Status Telat)</option>
               </select>
             </div>
-            <div class="col-md-4">
+
+            <div class="col-12" id="wrapJamTugasFields">
+              <div class="row g-3">
+                <div class="col-md-3">
+                  <label class="form-label fw-bold small">Jam Mulai Buka</label>
+                  <input type="time" class="form-control" name="jam_mulai" id="tk_jm" value="06:00" required>
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label fw-bold small">Jam Selesai Batas</label>
+                  <input type="time" class="form-control" name="jam_selesai" id="tk_js" value="08:00" required>
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label fw-bold small">Toleransi (Menit)</label>
+                  <input type="number" class="form-control" name="toleransi_menit" id="tk_tol" value="10" min="0">
+                </div>
+                <div class="col-md-3">
+                  <label class="form-label fw-bold small">Batas Maks Lapor Telat</label>
+                  <input type="time" class="form-control" name="batas_akhir_telat" id="tk_bt" value="23:59">
+                </div>
+                <div class="col-md-12">
+                  <label class="form-label fw-bold small">Perlakuan Lewat Jam Batas</label>
+                  <select class="form-select" name="kebijakan_lewat_jam" id="tk_lewat">
+                    <option value="izinkan_telat_acc">Boleh Telat + Alasan &amp; ACC Admin</option>
+                    <option value="kunci_hangus">Langsung Kunci Hangus (Rp 0)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="col-12" id="wrapJamFleksibelNote" style="display:none;">
+              <div class="alert alert-info py-2 px-3 small mb-0">
+                <i class="ti ti-info-circle me-1"></i> Tugas ini bersifat <strong>Fleksibel Sepanjang Hari</strong>: tombol kerjakan langsung terbuka di HP petugas sepanjang hari tanpa menunggu jam mulai dan tidak dianggap terlambat.
+              </div>
+            </div>
+
+            <div class="col-md-6">
               <label class="form-label fw-bold small">Kewajiban Bukti</label>
               <select class="form-select" name="jenis_bukti" id="tk_bukti">
                 <option value="wajib_foto">Wajib Foto Kamera Live ke Drive</option>
                 <option value="checklist">Checklist (+ Foto Opsional)</option>
               </select>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-6">
               <label class="form-label fw-bold small">Aturan Kalender Libur</label>
               <select class="form-select" name="ikuti_kalender_libur" id="tk_libur">
                 <option value="ikut_unit">Ikuti Setting Unit</option>
@@ -449,6 +519,29 @@ function toggleHariTugas() {
   document.getElementById('wrapHariTugas').style.display = isMingguan ? '' : 'none';
 }
 
+function toggleTargetPegawaiBox() {
+  var isSpesifik = document.getElementById('tk_penugasan_mode').value === 'spesifik';
+  document.getElementById('wrapTargetPegawaiSpesifik').style.display = isSpesifik ? '' : 'none';
+}
+
+function filterCheckPegawai(q) {
+  var s = String(q || '').toLowerCase().trim();
+  document.querySelectorAll('.tk-peg-item').forEach(function(item) {
+    var nm = item.getAttribute('data-nama') || '';
+    item.style.display = (!s || nm.indexOf(s) !== -1) ? '' : 'none';
+  });
+}
+
+function toggleJamTugasFields() {
+  var pakaiJam = document.getElementById('tk_pakai_jam').value !== 'n';
+  document.getElementById('wrapJamTugasFields').style.display = pakaiJam ? '' : 'none';
+  document.getElementById('wrapJamFleksibelNote').style.display = pakaiJam ? 'none' : '';
+  var jm = document.getElementById('tk_jm');
+  var js = document.getElementById('tk_js');
+  if (jm) jm.required = pakaiJam;
+  if (js) js.required = pakaiJam;
+}
+
 function openTugasModal(t) {
   var modalEl = document.getElementById('modalTugasOperasional');
   if (modalEl && modalEl.parentNode !== document.body) {
@@ -458,13 +551,29 @@ function openTugasModal(t) {
   document.getElementById('tk_id').value = t ? t.tugas_id : '';
   if (t && t.unit_id) document.getElementById('tk_unit_id').value = t.unit_id;
   document.getElementById('tk_role_target').value = t ? t.role_target : 'marbot';
-  document.getElementById('tk_target_peg').value = (t && t.target_pegawai_id) ? t.target_pegawai_id : '';
+
+  var targetIds = [];
+  if (t && Array.isArray(t.target_pegawai_ids_arr) && t.target_pegawai_ids_arr.length > 0) {
+    targetIds = t.target_pegawai_ids_arr.map(Number);
+  } else if (t && t.target_pegawai_id) {
+    targetIds = [parseInt(t.target_pegawai_id, 10)];
+  }
+  document.getElementById('tk_penugasan_mode').value = targetIds.length > 0 ? 'spesifik' : 'tim';
+  document.querySelectorAll('.tk-peg-cb').forEach(function(cb) {
+    cb.checked = targetIds.indexOf(parseInt(cb.value, 10)) !== -1;
+  });
+  var filterIn = document.getElementById('tkFilterPegInput');
+  if (filterIn) { filterIn.value = ''; filterCheckPegawai(''); }
+  document.getElementById('tk_mode_klaim').value = (t && t.mode_klaim) ? t.mode_klaim : 'bersama';
+  toggleTargetPegawaiBox();
+
   document.getElementById('tk_judul').value = t ? t.judul_tugas : '';
   document.getElementById('tk_urutan').value = t ? t.urutan : 1;
   document.getElementById('tk_active').value = t ? t.is_active : 'y';
   document.getElementById('tk_desc').value = t ? (t.deskripsi || '') : '';
-  document.getElementById('tk_jm').value = t ? String(t.jam_mulai).substring(0,5) : '06:00';
-  document.getElementById('tk_js').value = t ? String(t.jam_selesai).substring(0,5) : '08:00';
+  document.getElementById('tk_pakai_jam').value = (t && t.pakai_jam_tugas === 'n') ? 'n' : 'y';
+  document.getElementById('tk_jm').value = (t && t.pakai_jam_tugas !== 'n' && t.jam_mulai) ? String(t.jam_mulai).substring(0,5) : '06:00';
+  document.getElementById('tk_js').value = (t && t.pakai_jam_tugas !== 'n' && t.jam_selesai) ? String(t.jam_selesai).substring(0,5) : '08:00';
   document.getElementById('tk_tol').value = t ? t.toleransi_menit : 10;
   document.getElementById('tk_bt').value = (t && t.batas_akhir_telat) ? String(t.batas_akhir_telat).substring(0,5) : '23:59';
   document.getElementById('tk_lewat').value = t ? t.kebijakan_lewat_jam : 'izinkan_telat_acc';
@@ -479,6 +588,7 @@ function openTugasModal(t) {
     cb.checked = hariArr.indexOf(parseInt(cb.value, 10)) !== -1;
   });
   toggleHariTugas();
+  toggleJamTugasFields();
   new bootstrap.Modal(modalEl).show();
 }
 

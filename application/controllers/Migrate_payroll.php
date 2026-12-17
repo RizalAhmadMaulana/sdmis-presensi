@@ -1041,7 +1041,7 @@ class Migrate_payroll extends CI_Controller {
         // =============================================================
         $this->load->model('Operasional_model', 'operasional_mig');
         if ($this->operasional_mig->ensure_operasional_schema()) {
-            $logs[] = ['step' => 'Modul Tugas Marbot & OB', 'detail' => 'Seluruh 8 tabel operasional (unit, tugas, jadwal sholat, petugas, kalender, log tugas/ibadah), kolom Pay-Per-Task gaji, serta menu Tugas Marbot & OB siap digunakan.', 'status' => 'success'];
+            $logs[] = ['step' => 'Modul Tugas Marbot & OB', 'detail' => 'Seluruh tabel operasional, kolom penugasan multi-petugas/per-orang & jam tugas opsional (`pakai_jam_tugas`, `target_pegawai_ids`, `mode_klaim`), Google Drive OAuth, serta menu Tugas Marbot & OB siap digunakan.', 'status' => 'success'];
         } else {
             $is_all_success = false;
             $logs[] = ['step' => 'Modul Tugas Marbot & OB', 'detail' => 'Gagal menyiapkan skema modul Tugas Marbot & OB.', 'status' => 'danger'];

@@ -190,11 +190,22 @@
               </tr>
             </thead>
             <tbody>
-              <?php foreach ($ub['tugas'] as $tk): $m = $tk['master']; $lg = !empty($tk['logs']) ? $tk['logs'][0] : null; ?>
+              <?php foreach ($ub['tugas'] as $tk): $m = $tk['master']; $logs_t = !empty($tk['logs']) ? $tk['logs'] : [null]; ?>
+                <?php foreach ($logs_t as $l_idx => $lg): ?>
                 <tr>
                   <td>
                     <div class="fw-bold text-dark"><?=htmlspecialchars($m['judul_tugas']);?></div>
-                    <small class="font-monospace text-muted"><?=substr($m['jam_mulai'], 0, 5);?> - <?=substr($m['jam_selesai'], 0, 5);?> WIB</small>
+                    <?php if (($m['pakai_jam_tugas'] ?? 'y') === 'n'): ?>
+                      <span class="badge bg-label-info" style="font-size:10px;">Fleksibel Sepanjang Hari</span>
+                    <?php else: ?>
+                      <small class="font-monospace text-muted"><?=substr($m['jam_mulai'], 0, 5);?> - <?=substr($m['jam_selesai'], 0, 5);?> WIB</small>
+                    <?php endif; ?>
+                    <?php if (!empty($m['target_pegawai_names'])): ?>
+                      <div class="small text-primary mt-1"><i class="ti ti-user"></i> <?=htmlspecialchars(implode(', ', $m['target_pegawai_names']));?></div>
+                    <?php endif; ?>
+                    <?php if ($l_idx > 0): ?>
+                      <div class="small text-muted">(Laporan tambahan #<?=$l_idx + 1;?>)</div>
+                    <?php endif; ?>
                   </td>
                   <td>
                     <?php if ($lg): ?>
@@ -246,6 +257,7 @@
                     <?php endif; ?>
                   </td>
                 </tr>
+                <?php endforeach; ?>
               <?php endforeach; ?>
 
               <?php foreach ($ub['custom_logs'] as $cl): ?>

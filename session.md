@@ -1802,5 +1802,42 @@ Pada skema sebelumnya, seluruh cabang ekstra dicampur dalam 1 checklist nama sis
    - Saat ini `Penggajian` dan `Tugas Marbot & OB` tetap menjadi menu induk terpisah pada sidebar dan otomatis disusun berurutan **tepat di bawah `Karyawan`** (di atas `Lokasi Kehadiran`, `Pola Kerja`, dst.), hanya melakukan update DB `m_menu.urutan` satu kali apabila susunan belum sesuai.
    - Menghubungkan sinkronisasi urutan ini di [Operasional_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/Operasional_model.php) (`ensure_operasional_menus()`) dan menambahkan **STEP 15** pada [Migrate_payroll.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/Migrate_payroll.php).
 
+---
+
+## 🎯 Pembaruan Portal Khusus Marbot & OB, Penugasan Per-Individu, & Jam Tugas Opsional
+**Tanggal:** 17 Desember 2026  
+**Status:** Selesai Diperbarui
+
+### A. Rincian Perubahan Backend & Admin Panel:
+1. **Dukungan Penugasan Per-Individu, Multi-Petugas, & Jam Tugas Opsional pada Skema DB ([Operasional_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/Operasional_model.php), [Migrate_payroll.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/Migrate_payroll.php))**:
+   - Menambahkan 3 kolom baru pada tabel `m_operasional_tugas` (baik pada DDL awal maupun auto-upgrade idempoten di `Operasional_model::_alter_payroll_extensions()` serta log **STEP 14** di `Migrate_payroll`):
+     - `target_pegawai_ids` (`TEXT DEFAULT NULL`): menyimpan daftar JSON `pegawai_id` spesifik untuk penugasan tugas yang berbeda tiap individu maupun beberapa petugas terpilih (tetap sinkron ke `target_pegawai_id` jika hanya 1 orang).
+     - `mode_klaim` (`ENUM('bersama','per_orang') NOT NULL DEFAULT 'bersama'`): memungkinkan admin menentukan apakah 1 laporan mewakili tim/grup (`bersama`) atau setiap petugas terpilih wajib mengirim laporan & foto masing-masing (`per_orang`).
+     - `pakai_jam_tugas` (`ENUM('y','n') NOT NULL DEFAULT 'y'`): opsi agar tugas dapat berjalan dengan 4 zona waktu ketat (`y`) atau bersifat **Fleksibel Sepanjang Hari** (`n`).
+   - Memperbarui `Operasional_model::get_all_tugas()` dengan dukungan parameter ke-3 `$filter_pegawai_id`, pemecahan nama petugas target (`target_pegawai_ids_arr`, `target_pegawai_names`, `target_pegawai_label`), dan pembaruan `Operasional_model::evaluate_time_window(..., $pakai_jam_tugas = 'y')` agar tugas dengan `pakai_jam_tugas = 'n'` langsung berstatus `'open'` (`Fleksibel Sepanjang Hari`, `is_late = false`).
+   - Memperbarui `Operasional_model::get_monitoring_data()` agar menghitung target jumlah laporan (`$expected_count`) saat `mode_klaim = 'per_orang'` serta menampilkan setiap laporan petugas yang masuk pada [monitoring/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/operasional/monitoring/index.php).
+2. **Pembaruan UI & Controller Master Tugas Admin ([operasional/Master_tugas.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/controllers/operasional/Master_tugas.php), [views/module/operasional/master_tugas/index.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/views/module/operasional/master_tugas/index.php))**:
+   - Menambahkan dropdown **Filter per Petugas** pada header **Daftar Master Tugas Harian / Mingguan** sehingga Admin dapat meninjau daftar tugas milik masing-masing individu Marbot atau OB secara terpisah.
+   - Mengganti dropdown pegawai tunggal pada modal `#modalTugasOperasional` dengan pemilih **Mode Penugasan (`tim` vs `spesifik`)** beserta daftar centang multi-petugas berfitur pencarian nama dan lencana peran (`#wrapTargetPegawaiSpesifik`), pilihan `Aturan Klaim Selesai` (`bersama` vs `per_orang`), serta saklar **Pengaturan Jam Tugas (`pakai_jam_tugas`)** dengan toggle otomatis atribut `required` pada input jam.
+3. **Penyaringan Peran & Target pada REST API Pegawai ([Operasional_api_model.php](file:///c:/xampp/htdocs/mis_dev/sdmis/application/models/user/api/Operasional_api_model.php))**:
+   - Mengevaluasi peran spesifik per unit (`$unit_is_marbot`, `$unit_is_ob`) di `tugas_dashboard()`:
+     - Seksi **Ibadah 5 Waktu** kini hanya dimuat untuk petugas yang memegang peran `marbot` atau `keduanya` di unit tersebut — akun **OB murni** tidak lagi menerima daftar Adzan/Imam 5 Waktu.
+     - Tugas dengan target spesifik `target_pegawai_ids_arr` disaring secara ketat per petugas (prioritas target individu terlebih dahulu sebelum peran tim).
+     - Laporan tugas dengan `mode_klaim = 'per_orang'` dicocokkan per `pegawai_id_pelaksana` baik di `tugas_dashboard()` maupun `tugas_submit()`.
+
+### B. Tampilan Khusus Marbot & OB di Portal Presensi (`presensi_webapp`):
+1. **Tampilan Beranda Khusus Marbot / OB ([tugas-operasional.js](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/js/tugas-operasional.js), [tugas-operasional.css](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/assets/css/tugas-operasional.css), [presensi_webapp/index.html](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/index.html))**:
+   - Ketika pegawai aktif yang login di `https://presensi.administrasi.mentariku.org/` berstatus `is_operasional = true`:
+     - Grid 4 tombol presensi guru reguler (**terutama `Absen Istirahat` dan `Absen S.Istirahat`**, `Absen Masuk`, `Absen Pulang`, dan kartu `Request Izin` standar) disembunyikan otomatis (`.op-teacher-hidden`), digantikan langsung oleh antarmuka khusus inline (**Portal Khusus Marbot Masjid**, **Portal Khusus Office Boy (OB)**, atau **Portal Marbot & OB**).
+     - Kartu Beranda menyediakan strip **4 Akses Cepat Petugas**: **`Absen Masuk`**, **`Absen Pulang`** *(tetap terhubung dengan modul kamera Face ID & GPS asli TemanMIS)*, **`Ajukan Izin`** (`/menu/request`), dan **`Riwayat`** (`/menu/history`).
+     - Daftar **Ibadah 5 Waktu** (khusus Marbot/Keduanya) dan **Checklist Tugas Kebersihan/Operasional** tampil langsung secara inline di Beranda lengkap dengan lencana **Fleksibel Sepanjang Hari** vs rentang jam WIB, tanda **Tugas Khusus Saya** vs **Tim Unit**, kamera langsung ber-watermark ke Google Drive, `+ Custom Tugas`, dan `Salin Rekap Harian`.
+   - Untuk pegawai non-Marbot/OB (Guru & Staf Reguler), tampilan asli TemanMIS tidak berubah sama sekali.
+   - Cache-buster versi aset diperbarui ke `?v=20261217` pada [presensi_webapp/index.html](file:///c:/xampp/htdocs/mis_dev/sdmis/presensi_webapp/index.html).
+
+### C. Catatan Verifikasi:
+- Konsistensi penamaan tabel/kolom baru (`target_pegawai_ids`, `mode_klaim`, `pakai_jam_tugas`), kompatibilitas mundur fungsi model & API, serta jalur navigasi Ionic untuk Marbot/OB sudah ditinjau pada seluruh file terdampak.
+- Verifikasi sintaks PHP (`php -l`) dan uji coba live pada XAMPP/Production belum dijalankan oleh asisten karena pembatasan eksekusi terminal; perintah uji disediakan di panduan akhir untuk dijalankan pengguna.
+
+
 
 

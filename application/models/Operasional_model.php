@@ -140,11 +140,14 @@ class Operasional_model extends CI_Model {
                 `unit_id` INT(11) NOT NULL,
                 `role_target` ENUM('marbot','ob','semua') NOT NULL DEFAULT 'semua',
                 `target_pegawai_id` INT(11) DEFAULT NULL,
+                `target_pegawai_ids` TEXT DEFAULT NULL COMMENT 'JSON array pegawai_id spesifik (NULL = seluruh role unit)',
+                `mode_klaim` ENUM('bersama','per_orang') NOT NULL DEFAULT 'bersama' COMMENT 'bersama = 1 laporan mewakili tim; per_orang = tiap petugas wajib lapor sendiri',
                 `judul_tugas` VARCHAR(180) NOT NULL,
                 `deskripsi` TEXT DEFAULT NULL,
                 `jenis_bukti` ENUM('wajib_foto','checklist') NOT NULL DEFAULT 'wajib_foto',
                 `frekuensi` ENUM('harian','mingguan') NOT NULL DEFAULT 'harian',
                 `hari_pelaksanaan` VARCHAR(40) NOT NULL DEFAULT '[1,2,3,4,5,6,7]',
+                `pakai_jam_tugas` ENUM('y','n') NOT NULL DEFAULT 'y' COMMENT 'n = fleksibel sepanjang hari tanpa batas jam & tanpa status telat',
                 `jam_mulai` TIME NOT NULL DEFAULT '06:00:00',
                 `jam_selesai` TIME NOT NULL DEFAULT '12:00:00',
                 `toleransi_menit` INT(11) NOT NULL DEFAULT 10,
@@ -260,6 +263,23 @@ class Operasional_model extends CI_Model {
             }
             if (!empty($alters_gk)) {
                 $this->db->query("ALTER TABLE `tx_gaji_karyawan` " . implode(', ', $alters_gk));
+            }
+        }
+
+        $cols_mt = $this->_column_names('m_operasional_tugas');
+        if (!empty($cols_mt)) {
+            $alters_mt = [];
+            if (!in_array('target_pegawai_ids', $cols_mt, true)) {
+                $alters_mt[] = "ADD COLUMN `target_pegawai_ids` TEXT DEFAULT NULL AFTER `target_pegawai_id`";
+            }
+            if (!in_array('mode_klaim', $cols_mt, true)) {
+                $alters_mt[] = "ADD COLUMN `mode_klaim` ENUM('bersama','per_orang') NOT NULL DEFAULT 'bersama' AFTER `target_pegawai_ids`";
+            }
+            if (!in_array('pakai_jam_tugas', $cols_mt, true)) {
+                $alters_mt[] = "ADD COLUMN `pakai_jam_tugas` ENUM('y','n') NOT NULL DEFAULT 'y' AFTER `hari_pelaksanaan`";
+            }
+            if (!empty($alters_mt)) {
+                $this->db->query("ALTER TABLE `m_operasional_tugas` " . implode(', ', $alters_mt));
             }
         }
     }
@@ -577,7 +597,7 @@ class Operasional_model extends CI_Model {
         return $this->db->where('id', (int)$id)->update('m_operasional_ibadah_jadwal', $data);
     }
 
-    public function get_all_tugas($unit_id = null, $only_active = false) {
+    public function get_all_tugas($unit_id = null, $only_active = false, $filter_pegawai_id = null) {
         $this->ensure_operasional_schema();
         $conds = [];
         $params = [];
@@ -595,13 +615,84 @@ class Operasional_model extends CI_Model {
              JOIN m_operasional_unit u ON t.unit_id = u.unit_id
              LEFT JOIN m_pegawai p ON t.target_pegawai_id = p.pegawai_id
              {$where}
-             ORDER BY t.unit_id ASC, t.urutan ASC, t.jam_mulai ASC, t.tugas_id ASC",
+             ORDER BY t.unit_id ASC, t.urutan ASC, t.pakai_jam_tugas DESC, t.jam_mulai ASC, t.tugas_id ASC",
             $params
         )->result_array();
+
+        $all_pids = [];
         foreach ($rows as &$r) {
             $days = json_decode((string)$r['hari_pelaksanaan'], true);
             $r['hari_arr'] = is_array($days) ? array_map('intval', $days) : [1, 2, 3, 4, 5, 6, 7];
+
+            $raw_ids = !empty($r['target_pegawai_ids']) ? json_decode((string)$r['target_pegawai_ids'], true) : [];
+            $ids = is_array($raw_ids) ? array_values(array_unique(array_filter(array_map('intval', $raw_ids)))) : [];
+            if (empty($ids) && !empty($r['target_pegawai_id'])) {
+                $ids = [(int)$r['target_pegawai_id']];
+            }
+            $r['target_pegawai_ids_arr'] = $ids;
+            foreach ($ids as $pid) {
+                $all_pids[$pid] = true;
+            }
+            if (empty($r['pakai_jam_tugas'])) $r['pakai_jam_tugas'] = 'y';
+            if (empty($r['mode_klaim'])) $r['mode_klaim'] = 'bersama';
         }
+        unset($r);
+
+        $peg_names = [];
+        if (!empty($all_pids)) {
+            $id_list = implode(',', array_map('intval', array_keys($all_pids)));
+            $p_rows = $this->db->query("SELECT pegawai_id, nama_pegawai FROM m_pegawai WHERE pegawai_id IN ({$id_list})")->result_array();
+            foreach ($p_rows as $pr) {
+                $peg_names[(int)$pr['pegawai_id']] = $pr['nama_pegawai'];
+            }
+        }
+
+        foreach ($rows as &$r) {
+            $names = [];
+            foreach ($r['target_pegawai_ids_arr'] as $pid) {
+                if (isset($peg_names[$pid])) $names[] = $peg_names[$pid];
+            }
+            $r['target_pegawai_names'] = $names;
+            $r['target_pegawai_label'] = !empty($names) ? implode(', ', $names) : 'Tim Unit';
+        }
+        unset($r);
+
+        if ($filter_pegawai_id !== null && $filter_pegawai_id !== '') {
+            $fpid = (int)$filter_pegawai_id;
+            $assigns = $this->get_petugas_by_pegawai($fpid);
+            $unit_roles = [];
+            $has_global = false;
+            $global_roles = [];
+            foreach ($assigns as $as) {
+                if (empty($as['unit_id'])) {
+                    $has_global = true;
+                    $global_roles[] = $as['peran'];
+                } else {
+                    $unit_roles[(int)$as['unit_id']][] = $as['peran'];
+                }
+            }
+            $filtered = [];
+            foreach ($rows as $r) {
+                $ids = $r['target_pegawai_ids_arr'];
+                if (!empty($ids)) {
+                    if (in_array($fpid, $ids, true)) {
+                        $filtered[] = $r;
+                    }
+                    continue;
+                }
+                // Tugas Tim Unit: cocokkan jika pegawai bertugas pada unit & peran tersebut
+                $uid_r = (int)$r['unit_id'];
+                $roles_here = $has_global ? $global_roles : (isset($unit_roles[$uid_r]) ? $unit_roles[$uid_r] : []);
+                if (empty($roles_here)) continue;
+                $is_m = in_array('marbot', $roles_here, true) || in_array('keduanya', $roles_here, true);
+                $is_o = in_array('ob', $roles_here, true) || in_array('keduanya', $roles_here, true);
+                if ($r['role_target'] === 'semua' || ($r['role_target'] === 'marbot' && $is_m) || ($r['role_target'] === 'ob' && $is_o)) {
+                    $filtered[] = $r;
+                }
+            }
+            return $filtered;
+        }
+
         return $rows;
     }
 
@@ -634,7 +725,7 @@ class Operasional_model extends CI_Model {
      * Zona 3: open_late (> selesai+tol .. batas_akhir_telat bila izinkan_telat_acc) -> WAJIB ALASAN + ACC ADMIN
      * Zona 4: locked_expired (hari lewat atau kebijakan kunci_hangus atau lewat batas_akhir_telat)
      */
-    public function evaluate_time_window($tanggal, $jam_mulai, $jam_selesai, $toleransi_menit = 10, $batas_akhir_telat = '23:59:00', $kebijakan_lewat_jam = 'izinkan_telat_acc', $eval_datetime = null) {
+    public function evaluate_time_window($tanggal, $jam_mulai, $jam_selesai, $toleransi_menit = 10, $batas_akhir_telat = '23:59:00', $kebijakan_lewat_jam = 'izinkan_telat_acc', $eval_datetime = null, $pakai_jam_tugas = 'y') {
         $tz = new DateTimeZone('Asia/Jakarta');
         $now_dt = $eval_datetime ? new DateTimeImmutable($eval_datetime, $tz) : new DateTimeImmutable('now', $tz);
         $now_date = $now_dt->format('Y-m-d');
@@ -647,6 +738,7 @@ class Operasional_model extends CI_Model {
                 'is_late'         => false,
                 'menit_terlambat' => 0,
                 'seconds_to_open' => 0,
+                'flexible'        => ($pakai_jam_tugas === 'n'),
                 'label'           => 'Belum Tanggalnya'
             ];
         }
@@ -658,7 +750,20 @@ class Operasional_model extends CI_Model {
                 'is_late'         => true,
                 'menit_terlambat' => 0,
                 'seconds_to_open' => 0,
+                'flexible'        => ($pakai_jam_tugas === 'n'),
                 'label'           => 'Terlewat'
+            ];
+        }
+
+        if ($pakai_jam_tugas === 'n') {
+            return [
+                'state'           => 'open',
+                'can_submit'      => true,
+                'is_late'         => false,
+                'menit_terlambat' => 0,
+                'seconds_to_open' => 0,
+                'flexible'        => true,
+                'label'           => 'Fleksibel Sepanjang Hari'
             ];
         }
 
@@ -1012,10 +1117,15 @@ class Operasional_model extends CI_Model {
                 $logs_for_t = isset($by_task_id[(int)$tk['tugas_id']]) ? $by_task_id[(int)$tk['tugas_id']] : [];
                 $jm = !empty($t_policy['jam_mulai_override']) ? $t_policy['jam_mulai_override'] : $tk['jam_mulai'];
                 $js = !empty($t_policy['jam_selesai_override']) ? $t_policy['jam_selesai_override'] : $tk['jam_selesai'];
-                $win = $this->evaluate_time_window($tanggal, $jm, $js, $tk['toleransi_menit'], $tk['batas_akhir_telat'], $tk['kebijakan_lewat_jam'], $now_dt);
+                $pakai_jam = isset($tk['pakai_jam_tugas']) ? $tk['pakai_jam_tugas'] : 'y';
+                $win = $this->evaluate_time_window($tanggal, $jm, $js, $tk['toleransi_menit'], $tk['batas_akhir_telat'], $tk['kebijakan_lewat_jam'], $now_dt, $pakai_jam);
+
+                $target_ids = isset($tk['target_pegawai_ids_arr']) ? $tk['target_pegawai_ids_arr'] : [];
+                $is_per_orang = (($tk['mode_klaim'] ?? 'bersama') === 'per_orang');
+                $expected_count = ($is_per_orang && count($target_ids) > 1) ? count($target_ids) : 1;
 
                 if (!$t_policy['is_libur']) {
-                    $result['summary']['tugas_total']++;
+                    $result['summary']['tugas_total'] += $expected_count;
                 }
                 foreach ($logs_for_t as $lg) {
                     if ($lg['status_approval'] === 'menunggu') $result['summary']['pending_acc']++;

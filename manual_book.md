@@ -564,9 +564,12 @@ Agar foto bukti tugas Marbot & OB tersimpan rapi di Google Drive sekolah/masjid 
    - **Unit Operasional**: Kelola unit lokasi kerja (bawaan tersedia *Masjid Al Mahabbah* dengan Ibadah 5 Waktu aktif, dan *Area Sekolah SD & PAUD MIS*), hari aktif unit, serta pilihan apakah unit mengikuti kalender libur sekolah SDMIS.
    - **Kalender Libur & Jam Khusus Operasional**: Atur tanggal libur atau jam khusus spesifik per unit atau per petugas (misalnya libur shift individu atau jam masuk khusus Ramadan/ujian).
 2. **Master Tugas & Jadwal (`operasional/master_tugas/`)**:
-   - **Tab Tugas Kebersihan & Tarif**: Tambah/ubah tugas harian atau mingguan per unit, target peran (`marbot`, `ob`, `semua`), jam buka-tutup, menit toleransi telat, batas akhir lapor telat, kebijakan lewat jam (`izinkan_telat_acc` atau `kunci_hangus`), **Tarif Honor Tepat Waktu**, dan **Tarif Honor Telat**.
-   - **Tab Jadwal & Tarif Ibadah 5 Waktu**: Atur jam buka-tutup, toleransi, kebijakan lewat jam, kebijakan foto (bawaan `wajib_foto`), dan tarif honor untuk **Subuh, Dzuhur, Ashar, Maghrib, & Isya**.
-   - **Tab Penugasan Petugas & Imam**: Daftarkan pegawai dari `m_pegawai` sebagai `marbot`, `ob`, atau `keduanya` beserta unit kerjanya, serta tambahkan daftar **Master Imam** (pegawai internal maupun ustadz eksternal).
+   - **Tab 1 — Master Tugas Kebersihan & OB**:
+     - Kelola daftar tugas harian atau mingguan per unit dan gunakan filter **Unit** serta **Filter per Petugas** untuk memeriksa daftar tugas milik masing-masing individu.
+     - **Penugasan Dinamis Per-Orang**: Admin dapat menugaskan tugas ke **Tim Unit** (berdasarkan peran `marbot`, `ob`, atau `semua`) maupun **Khusus Petugas Spesifik** (centang 1 atau lebih petugas sehingga tugas tiap Marbot maupun OB bisa dibuat berbeda-beda), serta memilih **Aturan Klaim Selesai** (`1 Laporan Bersama` vs `Tiap Petugas Wajib Lapor Sendiri`).
+     - **Pengaturan Jam Tugas Opsional**: Admin dapat memilih apakah tugas **Wajib Sesuai Rentang Jam** (menggunakan 4 zona waktu: terkunci sebelum jam mulai, tepat waktu, toleransi, & lapor telat perlu ACC) atau bersifat **Opsional / Fleksibel Sepanjang Hari** (langsung terbuka sepanjang hari tanpa penguncian jam & tanpa status telat), serta mengisi **Tarif Honor Tepat Waktu** dan **Tarif Honor Telat**.
+   - **Tab 2 — Jadwal & Tarif Ibadah 5 Waktu**: Atur jam buka-tutup, toleransi, kebijakan lewat jam, kebijakan foto (bawaan `wajib_foto`), dan tarif honor untuk **Subuh, Dzuhur, Ashar, Maghrib, & Isya**.
+   - **Tab 3 — Petugas Marbot / OB & Imam**: Daftarkan pegawai dari `m_pegawai` sebagai `marbot`, `ob`, atau `keduanya` beserta unit kerjanya, serta tambahkan daftar **Master Imam** (pegawai internal maupun ustadz eksternal).
 
 ### 14.3 Pengaturan Skema Gaji *Pay-Per-Task* (`per_pekerjaan`)
 Pada menu **Penggajian -> Master Gaji & Rekening** (`gaji/karyawan/`), Admin dapat mengatur kolom **Skema Gaji** untuk setiap petugas Marbot/OB:
@@ -575,13 +578,15 @@ Pada menu **Penggajian -> Master Gaji & Rekening** (`gaji/karyawan/`), Admin dap
 - **Kombinasi**: Menggabungkan komponen gaji pokok/tunjangan dengan tambahan **Honor Tugas Marbot/OB** di Slip Gaji A5 dan Rekapitulasi Penggajian.
 
 ### 14.4 Alur Kerja Petugas di Portal `https://presensi.administrasi.mentariku.org/`
-1. Petugas login menggunakan akun masing-masing *(1 HP per petugas)*. Kartu **Tugas Harian Marbot / OB** pada halaman Beranda hanya muncul untuk pegawai yang sudah didaftarkan pada menu **Penugasan Petugas**.
-2. **4 Zona Waktu Pengerjaan (WIB)**:
-   - **Terkunci (Belum Waktunya)**: Tombol dikunci hingga waktu tugas/sholat dibuka (`jam_mulai`).
+1. **Tampilan Khusus Marbot & OB**: Petugas login menggunakan akun masing-masing *(1 HP per petugas)* pada `https://presensi.administrasi.mentariku.org/`. Begitu sistem mendeteksi akun terdaftar di menu **Petugas Marbot / OB & Imam**, Beranda otomatis berubah menjadi **Mode Portal Khusus Marbot / OB** (grid presensi guru standar seperti *Absen Istirahat* dan *Absen S.Istirahat* disembunyikan). Akun **OB murni** hanya melihat daftar tugas OB/kebersihan (tanpa kartu Ibadah 5 Waktu), sedangkan **Marbot / Keduanya** melihat kartu **Ibadah 5 Waktu** beserta daftar tugasnya.
+2. **Akses Tetap untuk Presensi, Izin, & Riwayat**: Pada header Portal Marbot / OB tetap tersedia 4 tombol cepat: **Absen Masuk**, **Absen Pulang** *(terintegrasi kamera Face ID & GPS)*, **Ajukan Izin**, dan **Riwayat** (selain bilah tab di bagian bawah layar).
+3. **4 Zona Waktu Pengerjaan (WIB) & Tugas Fleksibel**:
+   - **Tugas Fleksibel (Jam Opsional)**: Jika admin mengatur *Opsional / Fleksibel Sepanjang Hari*, tombol **Kerjakan** langsung aktif kapan saja pada hari berjalan tanpa menunggu jam buka dan tanpa penalti terlambat.
+   - **Terkunci (Belum Waktunya)**: Untuk tugas/sholat berjadwal jam, tombol dikunci hingga memasuki `jam_mulai`.
    - **Aktif Tepat Jadwal**: Tombol terbuka; petugas menjepret bukti foto secara langsung.
    - **Lapor Telat (Lewat Jam Batas)**: Jika kebijakan adalah `izinkan_telat_acc` dan belum melewati `batas_akhir_telat`, tombol tetap dapat diklik sebagai **Lapor Telat**. Petugas wajib mengisi alasan keterlambatan serta melampirkan foto langsung untuk masuk ke antrean **Persetujuan Admin** *(honor menunggu ACC)*.
    - **Terlewat (Hangus)**: Melewati batas harian / berganti hari tanpa laporan -> bernilai **Rp 0**.
-3. **Kamera Real-Time Tanpa Galeri & Wajib Foto Ibadah 5 Waktu**:
+4. **Kamera Real-Time Tanpa Galeri & Wajib Foto Ibadah 5 Waktu**:
    - Aplikasi membuka stream kamera perangkat secara langsung (disertai tombol balik kamera depan/belakang) dan menempelkan *watermark* otomatis (Unit, Tanggal/Jam WIB, Nama Petugas, Judul Tugas, serta penanda `[TELAT]` jika terlambat). Tidak ada tombol pilih file dari galeri.
    - Untuk **Ibadah 5 Waktu**, petugas wajib memilih **Muadzin**, **Imam Rawatib**, dan mengambil foto langsung (sebelum/sesudah sholat) sebagai bukti sah.
 
